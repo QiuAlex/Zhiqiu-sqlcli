@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MySQL Web Client</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <strong>MySQL Web Client</strong>
+      </div>
+      <div id="server-info" class="server-info">未连接</div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar">
+        <section class="panel">
+          <div class="panel-header">
+            <h2>连接</h2>
+            <button id="disconnect-btn" class="btn btn-ghost btn-small" type="button" disabled>断开</button>
+          </div>
+          <form id="connect-form" class="connect-form" novalidate autocomplete="off">
+            <div class="field-row">
+              <label class="field field-grow">
+                <span>主机</span>
+                <input id="conn-host" name="host" type="text" value="127.0.0.1" placeholder="127.0.0.1" spellcheck="false">
+              </label>
+              <label class="field field-port">
+                <span>端口</span>
+                <input id="conn-port" name="port" type="number" min="1" max="65535" value="3306">
+              </label>
+            </div>
+            <label class="field">
+              <span>用户名</span>
+              <input id="conn-user" name="user" type="text" value="root" placeholder="root" autocomplete="username" spellcheck="false">
+            </label>
+            <label class="field">
+              <span>密码</span>
+              <input id="conn-password" name="password" type="password" placeholder="MySQL 密码" autocomplete="current-password">
+            </label>
+            <label class="field">
+              <span>数据库（可选）</span>
+              <input id="conn-database" name="database" type="text" placeholder="留空则不指定默认库" spellcheck="false">
+            </label>
+            <label class="field">
+              <span>TLS 模式</span>
+              <select id="conn-tls" name="tls">
+                <option value="preferred">preferred（默认，能加密则加密）</option>
+                <option value="false">false（不加密）</option>
+                <option value="true">true（验证服务器证书）</option>
+                <option value="skip-verify">skip-verify（跳过证书校验）</option>
+              </select>
+            </label>
+            <button id="connect-btn" class="btn btn-primary" type="submit">连接</button>
+            <p id="connect-error" class="form-error" role="alert" hidden></p>
+          </form>
+        </section>
+
+        <section class="panel object-panel">
+          <div class="panel-header">
+            <h2>对象</h2>
+            <button id="refresh-dbs-btn" class="btn btn-ghost btn-small" type="button" disabled title="刷新数据库列表">刷新</button>
+          </div>
+          <div id="db-tree" class="db-tree">
+            <p class="empty-hint">连接后显示数据库</p>
+          </div>
+        </section>
+      </aside>
+
+      <main class="workspace">
+        <section class="editor-section">
+          <div class="toolbar">
+            <label class="db-picker">
+              <span>数据库</span>
+              <select id="query-db" disabled>
+                <option value="">（默认）</option>
+              </select>
+            </label>
+            <div class="toolbar-actions">
+              <button id="run-btn" class="btn btn-primary" type="button" disabled title="Ctrl/Cmd + Enter">执行</button>
+              <button id="cancel-btn" class="btn btn-danger" type="button" hidden>取消</button>
+            </div>
+            <div id="status-text" class="status">未连接</div>
+          </div>
+          <div class="editor-wrap">
+            <textarea id="sql-editor" class="sql-editor" spellcheck="false" placeholder="在此输入 SQL，Ctrl/Cmd + Enter 执行；输入时自动提示，Ctrl+Space 手动触发；选中文本时只执行选中部分" aria-label="SQL 编辑器" disabled></textarea>
+            <div id="sql-mirror" class="sql-mirror" aria-hidden="true"></div>
+            <div id="sql-suggest" class="sql-suggest" role="listbox" aria-label="SQL 提示" hidden></div>
+          </div>
+        </section>
+
+        <section class="result-section">
+          <div class="result-header">
+            <div class="tabs" role="tablist" aria-label="结果区域">
+              <button class="tab active" type="button" data-tab="result" role="tab" aria-selected="true">结果</button>
+              <button class="tab" type="button" data-tab="message" role="tab" aria-selected="false">消息</button>
+              <button class="tab" type="button" data-tab="history" role="tab" aria-selected="false">历史 <span id="history-count" class="badge">0</span></button>
+            </div>
+            <div class="result-actions">
+              <button id="copy-btn" class="btn btn-ghost btn-small" type="button" disabled>复制 CSV</button>
+              <button id="download-btn" class="btn btn-ghost btn-small" type="button" disabled>下载 CSV</button>
+            </div>
+          </div>
+          <div class="result-body">
+            <div id="pane-result" class="pane" role="tabpanel">
+              <p class="empty-hint">执行查询后在此显示结果</p>
+            </div>
+            <div id="pane-message" class="pane" role="tabpanel" hidden>
+              <div id="message-content" class="message-content">
+                <p class="empty-hint">暂无消息</p>
+              </div>
+            </div>
+            <div id="pane-history" class="pane" role="tabpanel" hidden>
+              <div class="history-toolbar">
+                <button id="clear-history-btn" class="btn btn-ghost btn-small" type="button">清空历史</button>
+              </div>
+              <div id="history-list" class="history-list">
+                <p class="empty-hint">暂无历史记录</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

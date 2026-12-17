@@ -1,0 +1,160 @@
+// Command sqlclient runs a small local MySQL web client: an HTTP server that
+// serves an embedded browser UI and forwards SQL to MySQL sessions.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"sqlclient/internal/httpapi"
+	"sqlclient/internal/mysqlx"
+	"sqlclient/web"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	var (
+		addr         = flag.String("addr", "127.0.0.1:8080", "HTTP listen address")
+		readOnly     = flag.Bool("read-only", false, "allow only read-only SQL statements")
+		maxRows      = flag.Int("max-rows", 1000, "maximum rows returned per query")
+		queryTimeout = flag.Duration("query-timeout", 30*time.Second, "maximum duration of a single query")
+		sessionIdle  = flag.Duration("session-idle", 30*time.Minute, "idle time after which a MySQL session is closed")
+		maxSessions  = flag.Int("max-sessions", 20, "maximum concurrent MySQL sessions")
+		auth         = flag.String("auth", "", "optional HTTP Basic Auth credentials in user:password form")
+	)
+	flag.Parse()
+
+	if *maxRows <= 0 {
+		return errors.New("-max-rows must be greater than 0")
+	}
+	if *queryTimeout <= 0 {
+		return errors.New("-query-timeout must be greater than 0")
+	}
+	if *sessionIdle <= 0 {
+		return errors.New("-session-idle must be greater than 0")
+	}
+	if *maxSessions <= 0 {
+		return errors.New("-max-sessions must be greater than 0")
+	}
+
+	authUser, authPass, err := parseAuth(*auth)
+	if err != nil {
+		return err
+	}
+
+	mgr := mysqlx.NewManager(mysqlx.ManagerOptions{
+		MaxSessions: *maxSessions,
+		SessionIdle: *sessionIdle,
+		MaxRows:     *maxRows,
+	})
+	defer mgr.CloseAll()
+
+	api := httpapi.New(httpapi.Config{
+		Backend:        mgr,
+		StaticFS:       web.FS,
+		ReadOnly:       *readOnly,
+		AuthUser:       authUser,
+		AuthPass:       authPass,
+		MaxRows:        *maxRows,
+		MaxSQLLength:   256 * 1024,
+		QueryTimeout:   *queryTimeout,
+		ConnectTimeout: 10 * time.Second,
+	})
+
+	srv := &http.Server{
+		Addr:              *addr,
+		Handler:           api.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	reapInterval := time.Minute
+	if *sessionIdle < reapInterval {
+		reapInterval = *sessionIdle
+	}
+	if reapInterval < time.Second {
+		reapInterval = time.Second
+	}
+	go mgr.RunIdleReaper(ctx, reapInterval)
+
+	if isPublicListenAddr(*addr) && authUser == "" {
+		log.Printf("warning: listening on a non-loopback address without -auth; anyone who can reach this port can use MySQL credentials through this server")
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Printf("sqlclient listening on http://%s", displayAddr(*addr))
+		errCh <- srv.ListenAndServe()
+	}()
+
+	select {
+	case <-ctx.Done():
+		log.Printf("shutting down")
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("http server: %w", err)
+		}
+		return nil
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		_ = srv.Close()
+		return fmt.Errorf("http shutdown: %w", err)
+	}
+	return nil
+}
+
+func parseAuth(value string) (user, pass string, err error) {
+	if value == "" {
+		return "", "", nil
+	}
+	user, pass, ok := strings.Cut(value, ":")
+	if !ok || user == "" {
+		return "", "", errors.New("-auth must be in user:password form")
+	}
+	return user, pass, nil
+}
+
+func isPublicListenAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return true
+	}
+	if host == "" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsLoopback()
+}
+
+func displayAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
+}

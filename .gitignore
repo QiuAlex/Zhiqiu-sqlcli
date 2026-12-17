@@ -1,0 +1,7 @@
+# Build output
+/bin/
+*.exe
+*.exe~
+
+# Local tooling / session metadata
+/.hpikecode/
