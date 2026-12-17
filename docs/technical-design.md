@@ -1,8 +1,8 @@
-# sqlclient 技术设计
+# Zhi Qiu Client 技术设计
 
 ## 1. 目标与范围
 
-`sqlclient` 是一个本机单用户的 MySQL Web 客户端：Go 进程提供 HTTP 服务和内嵌的浏览器界面，用户在页面中填写 MySQL 连接信息、浏览库表结构、编辑并执行 SQL、查看结果与历史。
+`Zhi Qiu Client` 是一个本机单用户的 MySQL Web 客户端：Go 进程提供 HTTP 服务和内嵌的浏览器界面，用户在页面中填写 MySQL 连接信息、浏览库表结构、编辑并执行 SQL、查看结果与历史。
 
 范围内：
 

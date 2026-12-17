@@ -1,4 +1,4 @@
-# sqlclient
+# Zhi Qiu Client
 
 一个简单的 MySQL Web 客户端：Go 单二进制内嵌网页，用来连接 MySQL、浏览库表结构、执行 SQL 和查看结果。面向本机单用户使用。
 
