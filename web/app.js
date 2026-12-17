@@ -3,7 +3,6 @@ import { createSqlSuggester } from "./suggest.js";
 import {
   listConnections,
   loadConnectionPassword,
-  migrateLegacyConnections,
   removeConnection,
   saveConnection,
 } from "./connections.js";
@@ -359,11 +358,6 @@ function profileLabel(profile) {
 async function restoreConnForm() {
   state.connections = [];
   state.selectedProfileId = "";
-  try {
-    await migrateLegacyConnections(apiFetch);
-  } catch {
-    // Migration is best-effort; the encrypted server store remains usable.
-  }
   try {
     state.connections = await listConnections(apiFetch);
   } catch (err) {
