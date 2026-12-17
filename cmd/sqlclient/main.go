@@ -12,10 +12,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"sqlclient/internal/connstore"
 	"sqlclient/internal/httpapi"
 	"sqlclient/internal/mysqlx"
 	"sqlclient/web"
@@ -29,13 +31,14 @@ func main() {
 
 func run() error {
 	var (
-		addr         = flag.String("addr", "127.0.0.1:8080", "HTTP listen address")
+		addr         = flag.String("addr", "127.0.0.1:7788", "HTTP listen address")
 		readOnly     = flag.Bool("read-only", false, "allow only read-only SQL statements")
 		maxRows      = flag.Int("max-rows", 1000, "maximum rows returned per query")
 		queryTimeout = flag.Duration("query-timeout", 30*time.Second, "maximum duration of a single query")
 		sessionIdle  = flag.Duration("session-idle", 30*time.Minute, "idle time after which a MySQL session is closed")
 		maxSessions  = flag.Int("max-sessions", 20, "maximum concurrent MySQL sessions")
 		auth         = flag.String("auth", "", "optional HTTP Basic Auth credentials in user:password form")
+		dataDir      = flag.String("data-dir", "", "directory for the encrypted saved-connections cache (default: OS user cache dir / sqlclient)")
 	)
 	flag.Parse()
 
@@ -57,6 +60,20 @@ func run() error {
 		return err
 	}
 
+	storeDir := *dataDir
+	if storeDir == "" {
+		cacheDir, err := os.UserCacheDir()
+		if err != nil {
+			return fmt.Errorf("resolve user cache dir: %w", err)
+		}
+		storeDir = filepath.Join(cacheDir, "sqlclient")
+	}
+	connStore, err := connstore.Open(storeDir)
+	if err != nil {
+		return fmt.Errorf("open encrypted connection cache: %w", err)
+	}
+	log.Printf("encrypted connection cache: %s", storeDir)
+
 	mgr := mysqlx.NewManager(mysqlx.ManagerOptions{
 		MaxSessions: *maxSessions,
 		SessionIdle: *sessionIdle,
@@ -66,6 +83,7 @@ func run() error {
 
 	api := httpapi.New(httpapi.Config{
 		Backend:        mgr,
+		Connections:    connStore,
 		StaticFS:       web.FS,
 		ReadOnly:       *readOnly,
 		AuthUser:       authUser,

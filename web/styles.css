@@ -100,9 +100,68 @@ textarea {
   grid-template-columns: 310px minmax(0, 1fr);
 }
 
+.layout.sidebar-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.layout.sidebar-collapsed .sidebar {
+  visibility: hidden;
+  overflow: hidden;
+  border-right: none;
+}
+
+.header-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+}
+
+.header-toggle:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.header-toggle:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.sidebar-toggle-icon,
+.sidebar-toggle-icon::before,
+.sidebar-toggle-icon::after {
+  display: block;
+  width: 14px;
+  height: 2px;
+  border-radius: 1px;
+  background: #e2e8f0;
+  content: "";
+}
+
+.sidebar-toggle-icon {
+  position: relative;
+}
+
+.sidebar-toggle-icon::before {
+  position: absolute;
+  top: -5px;
+}
+
+.sidebar-toggle-icon::after {
+  position: absolute;
+  top: 5px;
+}
+
 /* ---------- Sidebar ---------- */
 
 .sidebar {
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   background: var(--sidebar-bg);
@@ -143,9 +202,67 @@ textarea {
   min-width: 0;
 }
 
-.field > span {
+.field > span,
+.field > label {
   font-size: 12px;
   color: var(--muted);
+}
+
+.saved-conn-row {
+  display: flex;
+  gap: 6px;
+}
+
+.saved-conn-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.password-input {
+  position: relative;
+}
+
+.password-input input {
+  padding-right: 54px;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  padding: 3px 7px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--primary);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.password-toggle:hover {
+  background: var(--primary-soft);
+}
+
+.password-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.checkbox-field input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--primary);
 }
 
 .field-row {
@@ -415,6 +532,7 @@ textarea:disabled {
 /* ---------- Workspace ---------- */
 
 .workspace {
+  --result-height: 42%;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -422,7 +540,11 @@ textarea:disabled {
 }
 
 .editor-section {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 150px;
+  display: flex;
+  flex-direction: column;
   background: var(--panel);
 }
 
@@ -478,14 +600,14 @@ textarea:disabled {
 
 .sql-editor {
   display: block;
+  flex: 1 1 auto;
   width: 100%;
-  height: 28vh;
-  min-height: 150px;
-  max-height: 420px;
+  height: auto;
+  min-height: 0;
   padding: 12px 16px;
   border: none;
   outline: none;
-  resize: vertical;
+  resize: none;
   background: var(--panel);
   font-family: var(--mono);
   font-size: 14px;
@@ -499,6 +621,10 @@ textarea:disabled {
 
 .editor-wrap {
   position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* Mirror used only to measure the caret position inside the textarea. */
@@ -609,13 +735,46 @@ textarea:disabled {
 
 /* ---------- Results ---------- */
 
+.result-resizer {
+  flex: 0 0 8px;
+  position: relative;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel);
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.result-resizer::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 36px;
+  height: 3px;
+  border-radius: 2px;
+  background: #cbd5e1;
+  transform: translate(-50%, -50%);
+}
+
+.result-resizer:hover::after,
+.result-resizer.dragging::after {
+  background: var(--primary);
+}
+
+.result-resizer:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
 .result-section {
-  flex: 1;
-  min-height: 0;
+  flex: 0 0 var(--result-height);
+  min-height: 140px;
+  max-height: calc(100% - 150px);
   display: flex;
   flex-direction: column;
   background: var(--panel);
-  border-top: 1px solid var(--border);
+  border-top: none;
 }
 
 .result-header {
@@ -896,15 +1055,24 @@ textarea:disabled {
     grid-template-rows: auto minmax(0, 1fr);
   }
 
+  .layout.sidebar-collapsed {
+    grid-template-columns: 1fr;
+    grid-template-rows: 0 minmax(0, 1fr);
+  }
+
+  .layout.sidebar-collapsed .sidebar {
+    max-height: 0;
+  }
+
   .sidebar {
     max-height: 38vh;
     border-right: none;
     border-bottom: 1px solid var(--border);
   }
 
-  .sql-editor {
-    height: 22vh;
+  .result-section {
     min-height: 120px;
+    max-height: calc(100% - 150px);
   }
 
   .server-info {

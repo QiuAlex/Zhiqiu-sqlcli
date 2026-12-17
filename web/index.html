@@ -10,13 +10,16 @@
   <div class="app">
     <header class="app-header">
       <div class="brand">
+        <button id="toggle-sidebar-btn" class="header-toggle" type="button" aria-label="收起左侧栏" aria-expanded="true" title="收起左侧栏">
+          <span class="sidebar-toggle-icon" aria-hidden="true"></span>
+        </button>
         <span class="brand-dot" aria-hidden="true"></span>
         <strong>MySQL Web Client</strong>
       </div>
       <div id="server-info" class="server-info">未连接</div>
     </header>
 
-    <div class="layout">
+    <div id="layout" class="layout">
       <aside class="sidebar">
         <section class="panel">
           <div class="panel-header">
@@ -24,6 +27,15 @@
             <button id="disconnect-btn" class="btn btn-ghost btn-small" type="button" disabled>断开</button>
           </div>
           <form id="connect-form" class="connect-form" novalidate autocomplete="off">
+            <label class="field">
+              <span>保存的连接</span>
+              <div class="saved-conn-row">
+                <select id="saved-conn-select" name="saved_connection">
+                  <option value="">（新建连接）</option>
+                </select>
+                <button id="delete-conn-btn" class="btn btn-ghost btn-small" type="button" disabled title="删除选中的保存连接">删除</button>
+              </div>
+            </label>
             <div class="field-row">
               <label class="field field-grow">
                 <span>主机</span>
@@ -38,9 +50,16 @@
               <span>用户名</span>
               <input id="conn-user" name="user" type="text" value="root" placeholder="root" autocomplete="username" spellcheck="false">
             </label>
-            <label class="field">
-              <span>密码</span>
-              <input id="conn-password" name="password" type="password" placeholder="MySQL 密码" autocomplete="current-password">
+            <div class="field">
+              <label for="conn-password">密码</label>
+              <div class="password-input">
+                <input id="conn-password" name="password" type="password" placeholder="MySQL 密码" autocomplete="current-password">
+                <button id="toggle-password-btn" class="password-toggle" type="button" aria-label="显示密码" aria-pressed="false">显示</button>
+              </div>
+            </div>
+            <label class="checkbox-field">
+              <input id="conn-remember-password" name="remember_password" type="checkbox">
+              <span>记住密码</span>
             </label>
             <label class="field">
               <span>数据库（可选）</span>
@@ -71,7 +90,7 @@
         </section>
       </aside>
 
-      <main class="workspace">
+      <main id="workspace" class="workspace">
         <section class="editor-section">
           <div class="toolbar">
             <label class="db-picker">
@@ -93,7 +112,9 @@
           </div>
         </section>
 
-        <section class="result-section">
+        <div id="result-resizer" class="result-resizer" role="separator" aria-orientation="horizontal" aria-label="调整结果区域高度" aria-valuemin="140" tabindex="0" title="拖动调整结果区域高度"></div>
+
+        <section id="result-section" class="result-section">
           <div class="result-header">
             <div class="tabs" role="tablist" aria-label="结果区域">
               <button class="tab active" type="button" data-tab="result" role="tab" aria-selected="true">结果</button>

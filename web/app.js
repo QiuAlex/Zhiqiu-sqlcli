@@ -1,15 +1,27 @@
 // sqlclient frontend: a dependency-free ES module driving the JSON API.
 import { createSqlSuggester } from "./suggest.js";
+import {
+  listConnections,
+  loadConnectionPassword,
+  migrateLegacyConnections,
+  removeConnection,
+  saveConnection,
+} from "./connections.js";
 
-const STORAGE_CONN_KEY = "sqlclient.connection.v1";
 const CONNECT_TIMEOUT_MS = 15000;
 const STORAGE_HISTORY_KEY = "sqlclient.history.v1";
+const STORAGE_UI_KEY = "sqlclient.ui.layout.v1";
 const MAX_HISTORY = 50;
 const SQL_PREVIEW_LIMIT = 180;
 
 const $ = (id) => document.getElementById(id);
 
 const ui = {
+  layout: $("layout"),
+  toggleSidebarBtn: $("toggle-sidebar-btn"),
+  workspace: $("workspace"),
+  resultResizer: $("result-resizer"),
+  resultSection: $("result-section"),
   serverInfo: $("server-info"),
   connectForm: $("connect-form"),
   connectBtn: $("connect-btn"),
@@ -20,6 +32,10 @@ const ui = {
   password: $("conn-password"),
   database: $("conn-database"),
   tls: $("conn-tls"),
+  togglePasswordBtn: $("toggle-password-btn"),
+  rememberPassword: $("conn-remember-password"),
+  profileSelect: $("saved-conn-select"),
+  deleteProfileBtn: $("delete-conn-btn"),
   disconnectBtn: $("disconnect-btn"),
   refreshDbsBtn: $("refresh-dbs-btn"),
   dbTree: $("db-tree"),
@@ -59,6 +75,11 @@ const state = {
   tablePromises: new Map(),
   columnCache: new Map(),
   columnPromises: new Map(),
+  connections: [],
+  selectedProfileId: "",
+  loadingProfilePassword: false,
+  sidebarCollapsed: false,
+  resultRatio: 0.42,
 };
 
 let suggestions = null;
@@ -284,32 +305,163 @@ function prefetchTablesForCurrentDb() {
   getTables(dbName).catch(() => {});
 }
 
-// ---------- Connection form persistence (never stores the password) ----------
+// ---------- Connection profiles & password controls ----------
 
-function restoreConnForm() {
+let passwordVisible = false;
+
+function setPasswordVisible(visible) {
+  passwordVisible = Boolean(visible);
+  ui.password.type = passwordVisible ? "text" : "password";
+  ui.togglePasswordBtn.textContent = passwordVisible ? "隐藏" : "显示";
+  ui.togglePasswordBtn.setAttribute("aria-label", passwordVisible ? "隐藏密码" : "显示密码");
+  ui.togglePasswordBtn.setAttribute("aria-pressed", passwordVisible ? "true" : "false");
+}
+
+function fillConnForm(profile) {
+  if (!profile) return;
+  if (typeof profile.host === "string" && profile.host) ui.host.value = profile.host;
+  if (Number.isFinite(Number(profile.port)) && Number(profile.port) > 0) {
+    ui.port.value = String(profile.port);
+  }
+  if (typeof profile.user === "string" && profile.user) ui.user.value = profile.user;
+  ui.password.value = "";
+  ui.rememberPassword.checked = Boolean(profile.savePassword);
+  ui.database.value = profile.database || "";
+  if (
+    typeof profile.tls === "string" &&
+    Array.from(ui.tls.options).some((option) => option.value === profile.tls)
+  ) {
+    ui.tls.value = profile.tls;
+  } else {
+    ui.tls.value = "preferred";
+  }
+  setPasswordVisible(false);
+}
+
+function resetConnForm() {
+  ui.host.value = "127.0.0.1";
+  ui.port.value = "3306";
+  ui.user.value = "root";
+  ui.password.value = "";
+  ui.rememberPassword.checked = false;
+  ui.database.value = "";
+  ui.tls.value = "preferred";
+  setPasswordVisible(false);
+  showConnectError("");
+}
+
+function profileLabel(profile) {
+  if (profile && typeof profile.label === "string" && profile.label) return profile.label;
+  const base = `${profile?.user || ""}@${profile?.host || ""}:${profile?.port || 3306}`;
+  return profile?.database ? `${base} / ${profile.database}` : base;
+}
+
+async function restoreConnForm() {
+  state.connections = [];
+  state.selectedProfileId = "";
   try {
-    const raw = localStorage.getItem(STORAGE_CONN_KEY);
-    if (!raw) return;
-    const saved = JSON.parse(raw);
-    if (!saved || typeof saved !== "object") return;
-    if (typeof saved.host === "string") ui.host.value = saved.host;
-    if (Number.isFinite(saved.port) && saved.port > 0) ui.port.value = String(saved.port);
-    if (typeof saved.user === "string") ui.user.value = saved.user;
-    if (typeof saved.database === "string") ui.database.value = saved.database;
-    if (typeof saved.tls === "string" && Array.from(ui.tls.options).some((o) => o.value === saved.tls)) {
-      ui.tls.value = saved.tls;
-    }
+    await migrateLegacyConnections(apiFetch);
   } catch {
-    // Ignore malformed or inaccessible storage and keep the defaults.
+    // Migration is best-effort; the encrypted server store remains usable.
+  }
+  try {
+    state.connections = await listConnections(apiFetch);
+  } catch (err) {
+    showConnectError(`读取保存的连接失败：${formatError(err)}`);
+    state.connections = [];
+  }
+  renderProfileSelect();
+  if (state.connections.length) {
+    const firstId = state.connections[0].id;
+    state.selectedProfileId = firstId;
+    renderProfileSelect();
+    await applySelectedProfile(firstId);
   }
 }
 
-function saveConnForm(values) {
-  try {
-    localStorage.setItem(STORAGE_CONN_KEY, JSON.stringify(values));
-  } catch {
-    // Storage can be full or blocked; connecting still works.
+function renderProfileSelect() {
+  ui.profileSelect.replaceChildren();
+  const placeholder = make("option", "", "（新建连接）");
+  placeholder.value = "";
+  ui.profileSelect.appendChild(placeholder);
+  for (const profile of state.connections) {
+    const option = make("option", "", profileLabel(profile));
+    option.value = profile.id;
+    ui.profileSelect.appendChild(option);
   }
+  if (state.selectedProfileId && state.connections.some((profile) => profile.id === state.selectedProfileId)) {
+    ui.profileSelect.value = state.selectedProfileId;
+  } else {
+    state.selectedProfileId = "";
+    ui.profileSelect.value = "";
+  }
+  updateControls();
+}
+
+async function applySelectedProfile(id) {
+  state.selectedProfileId = id;
+  showConnectError("");
+  if (!id) {
+    state.loadingProfilePassword = false;
+    resetConnForm();
+    updateControls();
+    return;
+  }
+  const profile = state.connections.find((item) => item.id === id);
+  if (!profile) {
+    state.loadingProfilePassword = false;
+    updateControls();
+    return;
+  }
+  fillConnForm(profile);
+  if (!profile.hasPassword) {
+    state.loadingProfilePassword = false;
+    updateControls();
+    return;
+  }
+  state.loadingProfilePassword = true;
+  updateControls();
+  try {
+    const password = await loadConnectionPassword(apiFetch, id);
+    if (state.selectedProfileId === id) ui.password.value = password;
+  } catch (err) {
+    if (state.selectedProfileId === id) {
+      showConnectError(`读取保存的密码失败：${formatError(err)}`);
+    }
+  } finally {
+    if (state.selectedProfileId === id) {
+      state.loadingProfilePassword = false;
+      updateControls();
+    }
+  }
+}
+
+function handleProfileSelect() {
+  applySelectedProfile(ui.profileSelect.value);
+}
+
+async function handleDeleteProfile() {
+  const id = ui.profileSelect.value;
+  if (!id) return;
+  const profile = state.connections.find((item) => item.id === id);
+  if (!profile) return;
+  if (!window.confirm(`确定删除保存的连接“${profileLabel(profile)}”吗？`)) return;
+  try {
+    await removeConnection(apiFetch, id);
+  } catch (err) {
+    showConnectError(`删除保存的连接失败：${formatError(err)}`);
+    return;
+  }
+  state.connections = state.connections.filter((item) => item.id !== id);
+  state.selectedProfileId = "";
+  state.loadingProfilePassword = false;
+  renderProfileSelect();
+  updateControls();
+  setStatus("已删除保存的连接");
+}
+
+function togglePasswordVisibility() {
+  setPasswordVisible(!passwordVisible);
 }
 
 // ---------- Controls ----------
@@ -320,8 +472,17 @@ function hasResultColumns() {
 
 function updateControls() {
   const connected = Boolean(state.sessionId);
-  ui.connectBtn.disabled = state.connecting || state.busy;
-  ui.connectBtn.textContent = state.connecting ? "连接中…" : "连接";
+  ui.connectBtn.disabled = state.connecting || state.busy || state.loadingProfilePassword;
+  ui.connectBtn.textContent = state.connecting
+    ? "连接中…"
+    : state.loadingProfilePassword
+      ? "加载密码…"
+      : connected
+        ? "切换连接"
+        : "连接";
+  ui.profileSelect.disabled = state.connecting || state.busy || state.loadingProfilePassword;
+  ui.deleteProfileBtn.disabled =
+    !ui.profileSelect.value || state.connecting || state.busy || state.loadingProfilePassword;
   ui.disconnectBtn.disabled = !connected || state.busy;
   ui.refreshDbsBtn.disabled = !connected || state.busy;
   ui.queryDb.disabled = !connected || state.busy;
@@ -344,6 +505,115 @@ function switchTab(name) {
   for (const [key, pane] of Object.entries(ui.panes)) {
     pane.hidden = key !== name;
   }
+}
+
+// ---------- Layout controls (sidebar collapse / result resize) ----------
+
+function loadUILayout() {
+  try {
+    const raw = localStorage.getItem(STORAGE_UI_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveUILayout() {
+  try {
+    localStorage.setItem(
+      STORAGE_UI_KEY,
+      JSON.stringify({
+        sidebarCollapsed: Boolean(state.sidebarCollapsed),
+        resultRatio: Number.isFinite(state.resultRatio) ? state.resultRatio : 0.42,
+      }),
+    );
+  } catch {
+    // Layout preferences are optional.
+  }
+}
+
+function applySidebarState(collapsed) {
+  state.sidebarCollapsed = Boolean(collapsed);
+  ui.layout.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+  ui.toggleSidebarBtn.setAttribute("aria-expanded", state.sidebarCollapsed ? "false" : "true");
+  const label = state.sidebarCollapsed ? "展开左侧栏" : "收起左侧栏";
+  ui.toggleSidebarBtn.setAttribute("aria-label", label);
+  ui.toggleSidebarBtn.title = label;
+  if (suggestions) suggestions.hide();
+}
+
+function toggleSidebar() {
+  applySidebarState(!state.sidebarCollapsed);
+  saveUILayout();
+}
+
+function applyResultRatio(ratio) {
+  const clamped = Math.min(0.85, Math.max(0.15, ratio));
+  state.resultRatio = clamped;
+  ui.workspace.style.setProperty("--result-height", `${clamped * 100}%`);
+}
+
+function setupResultResizer() {
+  const resizer = ui.resultResizer;
+  const minResultHeight = 140;
+  const minEditorHeight = 150;
+  const resizerHeight = 8;
+  let drag = null;
+
+  function clampHeight(height) {
+    const workspaceHeight = ui.workspace.clientHeight;
+    const maxHeight = Math.max(minResultHeight, workspaceHeight - minEditorHeight - resizerHeight);
+    return Math.min(Math.max(height, minResultHeight), maxHeight);
+  }
+
+  function setResultHeight(height) {
+    const workspaceHeight = ui.workspace.clientHeight;
+    if (!workspaceHeight) return;
+    const clamped = clampHeight(height);
+    applyResultRatio(clamped / workspaceHeight);
+  }
+
+  resizer.addEventListener("pointerdown", (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    event.preventDefault();
+    const startHeight = ui.resultSection.getBoundingClientRect().height;
+    drag = { pointerId: event.pointerId, startY: event.clientY, startHeight };
+    resizer.classList.add("dragging");
+    if (typeof resizer.setPointerCapture === "function") {
+      try {
+        resizer.setPointerCapture(event.pointerId);
+      } catch {
+        // Pointer capture is an enhancement; dragging still works inside the bar.
+      }
+    }
+  });
+
+  resizer.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    event.preventDefault();
+    setResultHeight(drag.startHeight + (drag.startY - event.clientY));
+  });
+
+  function endDrag(event) {
+    if (!drag) return;
+    if (event && event.pointerId !== undefined && event.pointerId !== drag.pointerId) return;
+    drag = null;
+    resizer.classList.remove("dragging");
+    saveUILayout();
+  }
+
+  resizer.addEventListener("pointerup", endDrag);
+  resizer.addEventListener("pointercancel", endDrag);
+  resizer.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const current = ui.resultSection.getBoundingClientRect().height;
+    const step = event.shiftKey ? 64 : 24;
+    setResultHeight(current + (event.key === "ArrowUp" ? step : -step));
+    saveUILayout();
+  });
 }
 
 function markDisconnected() {
@@ -395,6 +665,7 @@ async function handleConnect(event) {
   const password = ui.password.value;
   const database = ui.database.value.trim();
   const tls = ui.tls.value;
+  const savePassword = ui.rememberPassword.checked;
 
   if (!user) {
     showConnectError("请输入用户名");
@@ -411,8 +682,6 @@ async function handleConnect(event) {
     ui.host.focus();
     return;
   }
-
-  saveConnForm({ host, port, user, database, tls });
 
   if (state.sessionId) {
     const oldSid = state.sessionId;
@@ -445,6 +714,22 @@ async function handleConnect(event) {
     setStatus("已连接");
     state.connecting = false;
     updateControls();
+    try {
+      const saved = await saveConnection(apiFetch, {
+        host,
+        port,
+        user,
+        password,
+        database,
+        tls,
+        savePassword,
+      });
+      state.connections = await listConnections(apiFetch);
+      if (saved && saved.id) state.selectedProfileId = saved.id;
+      renderProfileSelect();
+    } catch (err) {
+      showConnectError(`连接成功，但保存连接配置失败：${formatError(err)}`);
+    }
     await loadDatabases();
     if (state.sessionId) {
       ui.editor.focus();
@@ -1114,7 +1399,12 @@ function downloadResultCSV() {
 // ---------- Wiring ----------
 
 function bindEvents() {
+  ui.toggleSidebarBtn.addEventListener("click", toggleSidebar);
+  setupResultResizer();
   ui.connectForm.addEventListener("submit", handleConnect);
+  ui.togglePasswordBtn.addEventListener("click", togglePasswordVisibility);
+  ui.profileSelect.addEventListener("change", handleProfileSelect);
+  ui.deleteProfileBtn.addEventListener("click", handleDeleteProfile);
   ui.disconnectBtn.addEventListener("click", handleDisconnect);
   ui.refreshDbsBtn.addEventListener("click", refreshDatabases);
   ui.runBtn.addEventListener("click", runQuery);
@@ -1147,10 +1437,13 @@ function bindEvents() {
   }
 }
 
-function init() {
-  restoreConnForm();
+async function init() {
   state.history = loadHistory();
   renderHistory();
+  const savedLayout = loadUILayout();
+  applySidebarState(Boolean(savedLayout.sidebarCollapsed));
+  const savedRatio = Number(savedLayout.resultRatio);
+  applyResultRatio(Number.isFinite(savedRatio) && savedRatio > 0 ? savedRatio : 0.42);
   suggestions = createSqlSuggester({
     editor: ui.editor,
     mirror: ui.mirror,
@@ -1168,6 +1461,7 @@ function init() {
   bindEvents();
   updateControls();
   setStatus("未连接");
+  await restoreConnForm();
 }
 
 init();

@@ -5,5 +5,5 @@ import "embed"
 
 // FS contains the static frontend assets (index.html, styles.css, app.js, ...).
 //
-//go:embed index.html styles.css app.js suggest.js
+//go:embed index.html styles.css app.js suggest.js connections.js
 var FS embed.FS
