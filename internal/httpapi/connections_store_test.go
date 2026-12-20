@@ -14,7 +14,7 @@ import (
 func newStoreTestServer(t *testing.T, store *connstore.Store) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(New(Config{
-		Backend:        &fakeBackend{},
+		MySQL:          &fakeBackend{},
 		Connections:    store,
 		MaxSQLLength:   1024,
 		QueryTimeout:   time.Second,

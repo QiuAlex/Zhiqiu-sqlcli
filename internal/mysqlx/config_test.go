@@ -63,7 +63,7 @@ func TestConnConfigDSN(t *testing.T) {
 		TLS:      "preferred",
 	}.Normalize()
 
-	dsn, err := cfg.DSNString("app_db")
+	dsn, err := DSNString(cfg, "app_db")
 	if err != nil {
 		t.Fatalf("DSNString: %v", err)
 	}
@@ -106,14 +106,14 @@ func TestConnConfigDSN(t *testing.T) {
 
 func TestConnConfigDSNOverrideDatabase(t *testing.T) {
 	cfg := ConnConfig{User: "root", Database: "base"}.Normalize()
-	cfg1, err := cfg.DSN("")
+	cfg1, err := DSN(cfg, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg1.DBName != "" {
 		t.Fatalf("empty database override got %q", cfg1.DBName)
 	}
-	cfg2, err := cfg.DSN("other")
+	cfg2, err := DSN(cfg, "other")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -36,6 +36,13 @@
                 <button id="delete-conn-btn" class="btn btn-ghost btn-small" type="button" disabled title="删除选中的保存连接">删除</button>
               </div>
             </label>
+            <label class="field">
+              <span>连接类型</span>
+              <select id="conn-kind" name="kind">
+                <option value="mysql">MySQL</option>
+                <option value="redis">Redis</option>
+              </select>
+            </label>
             <div class="field-row">
               <label class="field field-grow">
                 <span>主机</span>
@@ -47,7 +54,7 @@
               </label>
             </div>
             <label class="field">
-              <span>用户名</span>
+              <span id="conn-user-label">用户名</span>
               <input id="conn-user" name="user" type="text" value="root" placeholder="root" autocomplete="username" spellcheck="false">
             </label>
             <div class="field">
@@ -62,13 +69,13 @@
               <span>记住密码</span>
             </label>
             <label class="field">
-              <span>数据库（可选）</span>
+              <span id="conn-database-label">数据库（可选）</span>
               <input id="conn-database" name="database" type="text" placeholder="留空则不指定默认库" spellcheck="false">
             </label>
             <label class="field">
               <span>TLS 模式</span>
               <select id="conn-tls" name="tls">
-                <option value="preferred">preferred（默认，能加密则加密）</option>
+                <option value="preferred" id="conn-tls-preferred">preferred（默认，能加密则加密）</option>
                 <option value="false">false（不加密）</option>
                 <option value="true">true（验证服务器证书）</option>
                 <option value="skip-verify">skip-verify（跳过证书校验）</option>
@@ -84,6 +91,9 @@
             <h2>对象</h2>
             <button id="refresh-dbs-btn" class="btn btn-ghost btn-small" type="button" disabled title="刷新数据库列表">刷新</button>
           </div>
+          <div id="key-filter-row" class="key-filter-row" hidden>
+            <input id="key-filter" type="text" placeholder="匹配模式，如 user:*（回车刷新）" spellcheck="false" aria-label="Key 匹配模式">
+          </div>
           <div id="db-tree" class="db-tree">
             <p class="empty-hint">连接后显示数据库</p>
           </div>
@@ -94,7 +104,7 @@
         <section class="editor-section">
           <div class="toolbar">
             <label class="db-picker">
-              <span>数据库</span>
+              <span id="query-db-label">数据库</span>
               <select id="query-db" disabled>
                 <option value="">（默认）</option>
               </select>

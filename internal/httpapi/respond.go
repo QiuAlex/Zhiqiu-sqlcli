@@ -10,7 +10,8 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
-	"sqlclient/internal/mysqlx"
+	"sqlclient/internal/dbx"
+	"sqlclient/internal/redisx"
 )
 
 type apiError struct {
@@ -70,7 +71,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func (s *Server) writeBackendError(w http.ResponseWriter, err error) {
-	var validationErr *mysqlx.ValidationError
+	var validationErr *dbx.ValidationError
 	if errors.As(err, &validationErr) {
 		writeError(w, http.StatusBadRequest, "invalid_request", validationErr.Message)
 		return
@@ -86,20 +87,26 @@ func (s *Server) writeBackendError(w http.ResponseWriter, err error) {
 		return
 	}
 
-	var dialErr *mysqlx.DialError
+	var replyErr *redisx.ReplyError
+	if errors.As(err, &replyErr) {
+		writeError(w, http.StatusBadRequest, "redis_error", replyErr.Message)
+		return
+	}
+
+	var dialErr *dbx.DialError
 	if errors.As(err, &dialErr) {
 		writeError(w, http.StatusBadGateway, "connect_failed", dialErr.Error())
 		return
 	}
 
 	switch {
-	case errors.Is(err, mysqlx.ErrSessionNotFound):
+	case errors.Is(err, dbx.ErrSessionNotFound):
 		writeError(w, http.StatusNotFound, "session_not_found", "会话不存在或已过期，请重新连接")
-	case errors.Is(err, mysqlx.ErrReadOnly):
+	case errors.Is(err, dbx.ErrReadOnly):
 		writeError(w, http.StatusForbidden, "read_only", "只读模式不允许执行该语句")
-	case errors.Is(err, mysqlx.ErrTooManySessions):
+	case errors.Is(err, dbx.ErrTooManySessions):
 		writeError(w, http.StatusTooManyRequests, "too_many_sessions", "会话数量已达上限，请断开不用的连接后重试")
-	case errors.Is(err, mysqlx.ErrEmptySQL):
+	case errors.Is(err, dbx.ErrEmptySQL):
 		writeError(w, http.StatusBadRequest, "empty_sql", "SQL 不能为空")
 	case errors.Is(err, context.DeadlineExceeded):
 		writeError(w, http.StatusGatewayTimeout, "query_timeout", "查询超时")

@@ -83,7 +83,7 @@ var _ mysqlx.Backend = (*fakeBackend)(nil)
 func newTestServer(t *testing.T, fake *fakeBackend, mutate func(*Config)) *httptest.Server {
 	t.Helper()
 	cfg := Config{
-		Backend:        fake,
+		MySQL:          fake,
 		StaticFS:       fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>ok</html>")}},
 		MaxRows:        100,
 		MaxSQLLength:   1024,
@@ -580,7 +580,7 @@ func TestQueryValidationAndErrors(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/sessions/s1/query", strings.NewReader(`{"sql":"SELECT SLEEP(1)"}`)).WithContext(reqCtx)
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
-		New(Config{Backend: fake, MaxSQLLength: 1024}).Handler().ServeHTTP(rec, req)
+		New(Config{MySQL: fake, MaxSQLLength: 1024}).Handler().ServeHTTP(rec, req)
 		if rec.Code != 499 || !strings.Contains(rec.Body.String(), `"query_canceled"`) {
 			t.Fatalf("status = %d body = %s, want 499 query_canceled", rec.Code, rec.Body.String())
 		}

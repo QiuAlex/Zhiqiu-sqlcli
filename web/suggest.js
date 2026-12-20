@@ -2,6 +2,7 @@
 
 const KIND_LABELS = {
   keyword: "关键字",
+  command: "命令",
   database: "数据库",
   table: "表",
   column: "字段",
@@ -66,6 +67,73 @@ const KEYWORDS = [
   ["NOW()", "NOW()", "当前时间"],
   ["CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP", "当前时间戳"],
 ].map(([label, insert, detail]) => ({ label, insert, detail, kind: "keyword" }));
+
+const REDIS_COMMANDS = [
+  ["GET", "GET ", "读取字符串值"],
+  ["SET", "SET ", "写入字符串值"],
+  ["SETEX", "SETEX ", "写入带过期时间的值"],
+  ["SETNX", "SETNX ", "键不存在时写入"],
+  ["MGET", "MGET ", "批量读取"],
+  ["MSET", "MSET ", "批量写入"],
+  ["DEL", "DEL ", "删除键"],
+  ["EXISTS", "EXISTS ", "键是否存在"],
+  ["EXPIRE", "EXPIRE ", "设置过期时间"],
+  ["TTL", "TTL ", "剩余过期时间"],
+  ["PTTL", "PTTL ", "剩余过期时间（毫秒）"],
+  ["TYPE", "TYPE ", "键的类型"],
+  ["KEYS", "KEYS ", "按模式查找键"],
+  ["SCAN", "SCAN ", "游标遍历键"],
+  ["INCR", "INCR ", "自增"],
+  ["DECR", "DECR ", "自减"],
+  ["APPEND", "APPEND ", "追加字符串"],
+  ["STRLEN", "STRLEN ", "字符串长度"],
+  ["GETRANGE", "GETRANGE ", "截取字符串"],
+  ["HGET", "HGET ", "读取 Hash 字段"],
+  ["HSET", "HSET ", "写入 Hash 字段"],
+  ["HMGET", "HMGET ", "批量读取 Hash 字段"],
+  ["HGETALL", "HGETALL ", "读取全部 Hash 字段"],
+  ["HDEL", "HDEL ", "删除 Hash 字段"],
+  ["HKEYS", "HKEYS ", "全部 Hash 字段名"],
+  ["HVALS", "HVALS ", "全部 Hash 字段值"],
+  ["HLEN", "HLEN ", "Hash 字段数量"],
+  ["HSCAN", "HSCAN ", "游标遍历 Hash"],
+  ["LPUSH", "LPUSH ", "左侧入队"],
+  ["RPUSH", "RPUSH ", "右侧入队"],
+  ["LPOP", "LPOP ", "左侧出队"],
+  ["RPOP", "RPOP ", "右侧出队"],
+  ["LRANGE", "LRANGE ", "读取列表区间"],
+  ["LLEN", "LLEN ", "列表长度"],
+  ["SADD", "SADD ", "添加集合成员"],
+  ["SREM", "SREM ", "移除集合成员"],
+  ["SMEMBERS", "SMEMBERS ", "全部集合成员"],
+  ["SISMEMBER", "SISMEMBER ", "是否为集合成员"],
+  ["SCARD", "SCARD ", "集合大小"],
+  ["ZADD", "ZADD ", "添加有序集合成员"],
+  ["ZREM", "ZREM ", "移除有序集合成员"],
+  ["ZSCORE", "ZSCORE ", "成员分值"],
+  ["ZRANGE", "ZRANGE ", "按排名读取有序集合"],
+  ["ZREVRANGE", "ZREVRANGE ", "按排名倒序读取"],
+  ["ZRANGEBYSCORE", "ZRANGEBYSCORE ", "按分值读取"],
+  ["ZCARD", "ZCARD ", "有序集合大小"],
+  ["ZSCAN", "ZSCAN ", "游标遍历有序集合"],
+  ["XADD", "XADD ", "追加 Stream 消息"],
+  ["XLEN", "XLEN ", "Stream 长度"],
+  ["XRANGE", "XRANGE ", "读取 Stream 区间"],
+  ["XREVRANGE", "XREVRANGE ", "倒序读取 Stream"],
+  ["DBSIZE", "DBSIZE", "当前 DB 键数量"],
+  ["FLUSHDB", "FLUSHDB", "清空当前 DB"],
+  ["INFO", "INFO", "服务器信息"],
+  ["PING", "PING", "连通性检查"],
+  ["TIME", "TIME", "服务器时间"],
+  ["CONFIG", "CONFIG ", "配置查询"],
+  ["CLIENT", "CLIENT ", "客户端信息"],
+  ["MONITOR", "MONITOR", "实时命令监视"],
+  ["EVAL", "EVAL ", "执行 Lua 脚本"],
+  ["PUBLISH", "PUBLISH ", "发布消息"],
+  ["MULTI", "MULTI", "开启事务"],
+  ["EXEC", "EXEC", "提交事务"],
+  ["DISCARD", "DISCARD", "放弃事务"],
+].map(([label, insert, detail]) => ({ label, insert, detail, kind: "command" }));
 
 const RESERVED_ALIASES = new Set([
   "WHERE",
@@ -183,6 +251,7 @@ export function createSqlSuggester(options) {
     mirror,
     popup,
     isConnected,
+    getKind,
     getDatabases,
     getDefaultDatabase,
     getCurrentDatabase,
@@ -287,6 +356,16 @@ export function createSqlSuggester(options) {
     return { db: currentDb, table: null };
   }
 
+  function buildRedisCandidates(ctx) {
+    if (ctx.qualifier) return [];
+    // Only complete the command name at the start of the input.
+    if (editor.value.slice(0, ctx.tokenStart).trim() !== "") return [];
+    const tokenLower = ctx.token.toLowerCase();
+    return REDIS_COMMANDS.filter(
+      (item) => !tokenLower || item.label.toLowerCase().startsWith(tokenLower),
+    ).slice(0, MAX_SUGGESTIONS);
+  }
+
   function buildQualifiedCandidates(ctx) {
     const tokenLower = ctx.token.toLowerCase();
     const matches = (name) => !tokenLower || String(name).toLowerCase().startsWith(tokenLower);
@@ -323,6 +402,9 @@ export function createSqlSuggester(options) {
   }
 
   function buildCandidates(ctx, force) {
+    if (typeof getKind === "function" && getKind() === "redis") {
+      return buildRedisCandidates(ctx);
+    }
     if (ctx.qualifier) return buildQualifiedCandidates(ctx);
 
     const tokenLower = ctx.token.toLowerCase();

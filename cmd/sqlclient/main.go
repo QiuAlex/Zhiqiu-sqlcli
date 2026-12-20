@@ -1,5 +1,6 @@
-// Command sqlclient runs a small local MySQL web client: an HTTP server that
-// serves an embedded browser UI and forwards SQL to MySQL sessions.
+// Command sqlclient runs a small local database web client: an HTTP server
+// that serves an embedded browser UI and forwards SQL commands to MySQL and
+// Redis sessions.
 package main
 
 import (
@@ -18,8 +19,10 @@ import (
 	"time"
 
 	"sqlclient/internal/connstore"
+	"sqlclient/internal/dbx"
 	"sqlclient/internal/httpapi"
 	"sqlclient/internal/mysqlx"
+	"sqlclient/internal/redisx"
 	"sqlclient/web"
 )
 
@@ -32,11 +35,11 @@ func main() {
 func run() error {
 	var (
 		addr         = flag.String("addr", "127.0.0.1:7788", "HTTP listen address")
-		readOnly     = flag.Bool("read-only", false, "allow only read-only SQL statements")
+		readOnly     = flag.Bool("read-only", false, "allow only read-only SQL statements and Redis commands")
 		maxRows      = flag.Int("max-rows", 1000, "maximum rows returned per query")
-		queryTimeout = flag.Duration("query-timeout", 30*time.Second, "maximum duration of a single query")
-		sessionIdle  = flag.Duration("session-idle", 30*time.Minute, "idle time after which a MySQL session is closed")
-		maxSessions  = flag.Int("max-sessions", 20, "maximum concurrent MySQL sessions")
+		queryTimeout = flag.Duration("query-timeout", 30*time.Second, "maximum duration of a single query or command")
+		sessionIdle  = flag.Duration("session-idle", 30*time.Minute, "idle time after which a database session is closed")
+		maxSessions  = flag.Int("max-sessions", 20, "maximum concurrent MySQL and Redis sessions")
 		auth         = flag.String("auth", "", "optional HTTP Basic Auth credentials in user:password form")
 		dataDir      = flag.String("data-dir", "", "directory for the encrypted saved-connections cache (default: OS user cache dir / sqlclient)")
 	)
@@ -74,15 +77,26 @@ func run() error {
 	}
 	log.Printf("encrypted connection cache: %s", storeDir)
 
-	mgr := mysqlx.NewManager(mysqlx.ManagerOptions{
+	limiter := dbx.NewSessionLimiter(*maxSessions)
+	mysqlMgr := mysqlx.NewManager(mysqlx.ManagerOptions{
 		MaxSessions: *maxSessions,
+		Limiter:     limiter,
 		SessionIdle: *sessionIdle,
 		MaxRows:     *maxRows,
 	})
-	defer mgr.CloseAll()
+	defer mysqlMgr.CloseAll()
+
+	redisMgr := redisx.NewManager(redisx.ManagerOptions{
+		MaxSessions: *maxSessions,
+		Limiter:     limiter,
+		SessionIdle: *sessionIdle,
+		MaxRows:     *maxRows,
+	})
+	defer redisMgr.CloseAll()
 
 	api := httpapi.New(httpapi.Config{
-		Backend:        mgr,
+		MySQL:          mysqlMgr,
+		Redis:          redisMgr,
 		Connections:    connStore,
 		StaticFS:       web.FS,
 		ReadOnly:       *readOnly,
@@ -112,10 +126,11 @@ func run() error {
 	if reapInterval < time.Second {
 		reapInterval = time.Second
 	}
-	go mgr.RunIdleReaper(ctx, reapInterval)
+	go mysqlMgr.RunIdleReaper(ctx, reapInterval)
+	go redisMgr.RunIdleReaper(ctx, reapInterval)
 
 	if isPublicListenAddr(*addr) && authUser == "" {
-		log.Printf("warning: listening on a non-loopback address without -auth; anyone who can reach this port can use MySQL credentials through this server")
+		log.Printf("warning: listening on a non-loopback address without -auth; anyone who can reach this port can use database credentials through this server")
 	}
 
 	errCh := make(chan error, 1)

@@ -25,9 +25,15 @@ const ui = {
   connectForm: $("connect-form"),
   connectBtn: $("connect-btn"),
   connectError: $("connect-error"),
+  kind: $("conn-kind"),
   host: $("conn-host"),
   port: $("conn-port"),
   user: $("conn-user"),
+  userLabel: $("conn-user-label"),
+  databaseLabel: $("conn-database-label"),
+  tlsPreferred: $("conn-tls-preferred"),
+  keyFilterRow: $("key-filter-row"),
+  keyFilter: $("key-filter"),
   password: $("conn-password"),
   database: $("conn-database"),
   tls: $("conn-tls"),
@@ -39,6 +45,7 @@ const ui = {
   refreshDbsBtn: $("refresh-dbs-btn"),
   dbTree: $("db-tree"),
   queryDb: $("query-db"),
+  queryDbLabel: $("query-db-label"),
   runBtn: $("run-btn"),
   cancelBtn: $("cancel-btn"),
   status: $("status-text"),
@@ -61,6 +68,8 @@ const ui = {
 
 const state = {
   sessionId: null,
+  kind: "",
+  formKind: "mysql",
   serverVersion: "",
   defaultDatabase: "",
   databases: [],
@@ -299,9 +308,55 @@ function getColumns(dbName, tableName) {
 
 function prefetchTablesForCurrentDb() {
   if (!state.sessionId) return;
+  if (state.kind === "redis") return;
   const dbName = ui.queryDb.value || state.defaultDatabase;
   if (!dbName) return;
   getTables(dbName).catch(() => {});
+}
+
+// ---------- Backend kind (MySQL / Redis) ----------
+
+function formKind() {
+  return ui.kind.value === "redis" ? "redis" : "mysql";
+}
+
+function applyKindForm(kind) {
+  const normalized = kind === "redis" ? "redis" : "mysql";
+  const redis = normalized === "redis";
+  state.formKind = normalized;
+  if (ui.kind.value !== normalized) ui.kind.value = normalized;
+  ui.userLabel.textContent = redis ? "用户名（可选）" : "用户名";
+  ui.user.placeholder = redis ? "留空表示无 ACL 用户" : "root";
+  ui.password.placeholder = redis ? "Redis 密码（可选）" : "MySQL 密码";
+  ui.databaseLabel.textContent = redis ? "数据库编号（可选）" : "数据库（可选）";
+  ui.database.placeholder = redis ? "0（默认 DB 0）" : "留空则不指定默认库";
+  if (ui.tlsPreferred) {
+    ui.tlsPreferred.hidden = redis;
+    ui.tlsPreferred.disabled = redis;
+  }
+  if (redis && ui.tls.value === "preferred") ui.tls.value = "false";
+  ui.editor.placeholder = redis
+    ? "在此输入 Redis 命令（如 GET key、HGETALL key），Ctrl/Cmd + Enter 执行；选中文本时只执行选中部分"
+    : "在此输入 SQL，Ctrl/Cmd + Enter 执行；输入时自动提示，Ctrl+Space 手动触发；选中文本时只执行选中部分";
+  ui.refreshDbsBtn.title = redis ? "刷新 Key 列表" : "刷新数据库列表";
+  if (suggestions) suggestions.hide();
+}
+
+function handleKindChange() {
+  const previous = state.formKind === "redis" ? "redis" : "mysql";
+  const next = formKind();
+  if (previous === next) return;
+  const previousDefaultPort = previous === "redis" ? "6379" : "3306";
+  const nextDefaultPort = next === "redis" ? "6379" : "3306";
+  const currentPort = ui.port.value.trim();
+  if (!currentPort || currentPort === previousDefaultPort) ui.port.value = nextDefaultPort;
+  if (next === "redis") {
+    if (ui.user.value.trim() === "root") ui.user.value = "";
+    if (ui.tls.value === "preferred") ui.tls.value = "false";
+  } else if (ui.user.value.trim() === "") {
+    ui.user.value = "root";
+  }
+  applyKindForm(next);
 }
 
 // ---------- Connection profiles & password controls ----------
@@ -318,26 +373,29 @@ function setPasswordVisible(visible) {
 
 function fillConnForm(profile) {
   if (!profile) return;
+  const kind = profile.kind === "redis" ? "redis" : "mysql";
+  applyKindForm(kind);
   if (typeof profile.host === "string" && profile.host) ui.host.value = profile.host;
   if (Number.isFinite(Number(profile.port)) && Number(profile.port) > 0) {
     ui.port.value = String(profile.port);
   }
-  if (typeof profile.user === "string" && profile.user) ui.user.value = profile.user;
+  ui.user.value = typeof profile.user === "string" ? profile.user : "";
   ui.password.value = "";
   ui.rememberPassword.checked = Boolean(profile.savePassword);
   ui.database.value = profile.database || "";
-  if (
+  const tlsAllowed =
     typeof profile.tls === "string" &&
-    Array.from(ui.tls.options).some((option) => option.value === profile.tls)
-  ) {
+    Array.from(ui.tls.options).some((option) => option.value === profile.tls && !option.disabled);
+  if (tlsAllowed) {
     ui.tls.value = profile.tls;
   } else {
-    ui.tls.value = "preferred";
+    ui.tls.value = kind === "redis" ? "false" : "preferred";
   }
   setPasswordVisible(false);
 }
 
 function resetConnForm() {
+  applyKindForm("mysql");
   ui.host.value = "127.0.0.1";
   ui.port.value = "3306";
   ui.user.value = "root";
@@ -351,6 +409,11 @@ function resetConnForm() {
 
 function profileLabel(profile) {
   if (profile && typeof profile.label === "string" && profile.label) return profile.label;
+  if (profile?.kind === "redis") {
+    const base = `${profile?.host || "127.0.0.1"}:${profile?.port || 6379}`;
+    const auth = profile?.user ? `${profile.user}@${base}` : base;
+    return profile?.database ? `Redis · ${auth} / db${profile.database}` : `Redis · ${auth}`;
+  }
   const base = `${profile?.user || ""}@${profile?.host || ""}:${profile?.port || 3306}`;
   return profile?.database ? `${base} / ${profile.database}` : base;
 }
@@ -614,12 +677,16 @@ function markDisconnected() {
   clearMetadataCaches();
   if (suggestions) suggestions.invalidate();
   state.sessionId = null;
+  state.kind = "";
   state.serverVersion = "";
   state.defaultDatabase = "";
   state.databases = [];
   state.lastResult = null;
   ui.serverInfo.textContent = "未连接";
   ui.serverInfo.removeAttribute("title");
+  ui.keyFilterRow.hidden = true;
+  ui.keyFilter.value = "";
+  if (ui.queryDbLabel) ui.queryDbLabel.textContent = "数据库";
   setTreeHint("连接后显示数据库");
   const defaultOption = make("option", "", "（默认）");
   defaultOption.value = "";
@@ -653,6 +720,7 @@ async function handleConnect(event) {
   if (state.connecting || state.busy) return;
 
   showConnectError("");
+  const kind = formKind();
   const host = ui.host.value.trim() || "127.0.0.1";
   const port = Number(ui.port.value);
   const user = ui.user.value.trim();
@@ -661,7 +729,7 @@ async function handleConnect(event) {
   const tls = ui.tls.value;
   const savePassword = ui.rememberPassword.checked;
 
-  if (!user) {
+  if (kind === "mysql" && !user) {
     showConnectError("请输入用户名");
     ui.user.focus();
     return;
@@ -696,20 +764,25 @@ async function handleConnect(event) {
   try {
     const info = await apiFetch("/api/connect", {
       method: "POST",
-      json: { host, port, user, password, database, tls },
+      json: { kind, host, port, user, password, database, tls },
       signal: controller.signal,
     });
     window.clearTimeout(timeout);
     state.sessionId = info.sessionId;
+    state.kind = info.kind === "redis" ? "redis" : kind;
     state.serverVersion = info.serverVersion || "";
     state.defaultDatabase = info.database || "";
-    ui.serverInfo.textContent = `已连接 · MySQL ${state.serverVersion || "未知版本"}`;
+    const backendLabel = state.kind === "redis" ? "Redis" : "MySQL";
+    ui.serverInfo.textContent = `已连接 · ${backendLabel} ${state.serverVersion || "未知版本"}`;
     ui.serverInfo.title = ui.serverInfo.textContent;
+    ui.queryDbLabel.textContent = state.kind === "redis" ? "DB" : "数据库";
+    ui.keyFilterRow.hidden = state.kind !== "redis";
     setStatus("已连接");
     state.connecting = false;
     updateControls();
     try {
       const saved = await saveConnection(apiFetch, {
+        kind,
         host,
         port,
         user,
@@ -811,8 +884,9 @@ function renderTree() {
     setTreeHint("没有可见的数据库");
     return;
   }
+  const redis = state.kind === "redis";
   for (const dbName of state.databases) {
-    ui.dbTree.appendChild(createDbNode(dbName));
+    ui.dbTree.appendChild(redis ? createRedisDbNode(dbName) : createDbNode(dbName));
   }
 }
 
@@ -838,6 +912,194 @@ function createDbNode(dbName) {
 
   node.append(toggle, children);
   return node;
+}
+
+function createRedisDbNode(dbName) {
+  const node = make("div", "db-node");
+  const toggle = make("button", "db-toggle");
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.appendChild(make("span", "db-name", dbName));
+
+  const children = make("div", "db-children");
+  children.hidden = true;
+
+  const loadState = {
+    loaded: false,
+    loading: false,
+    cursor: 0,
+    done: false,
+    count: 0,
+    listBox: null,
+  };
+  toggle.addEventListener("click", async () => {
+    const expanded = toggle.getAttribute("aria-expanded") === "true";
+    toggle.setAttribute("aria-expanded", expanded ? "false" : "true");
+    children.hidden = expanded;
+    if (!expanded && !loadState.loaded && !loadState.loading) {
+      await loadRedisKeys(dbName, children, loadState, false);
+    }
+  });
+
+  node.append(toggle, children);
+  return node;
+}
+
+async function loadRedisKeys(dbName, container, loadState, append) {
+  const sid = state.sessionId;
+  if (!sid || loadState.loading) return;
+  loadState.loading = true;
+  const pattern = ui.keyFilter.value.trim();
+  if (!append) {
+    container.replaceChildren(makeHint("加载 Key…"));
+  }
+  try {
+    const query = new URLSearchParams({
+      db: dbName,
+      cursor: String(append ? loadState.cursor : 0),
+      match: pattern,
+      count: "100",
+    });
+    const page = await apiFetch(
+      `/api/sessions/${encodeURIComponent(sid)}/redis/keys?${query.toString()}`,
+    );
+    if (state.sessionId !== sid) return;
+    if (!append) {
+      container.replaceChildren();
+      loadState.listBox = make("div", "key-list");
+      container.appendChild(loadState.listBox);
+      loadState.count = 0;
+    }
+    const keys = Array.isArray(page.keys) ? page.keys : [];
+    for (const key of keys) {
+      loadState.listBox.appendChild(createKeyRow(dbName, key, container));
+    }
+    loadState.count += keys.length;
+    loadState.cursor = Number(page.cursor) || 0;
+    loadState.done = Boolean(page.done);
+    loadState.loaded = true;
+
+    const oldFooter = container.querySelector(".key-page-footer");
+    if (oldFooter) oldFooter.remove();
+    const footer = make("div", "key-page-footer");
+    if (!loadState.count) {
+      footer.appendChild(makeHint(pattern ? `没有匹配 “${pattern}” 的 Key` : "没有 Key"));
+    } else {
+      footer.appendChild(
+        make(
+          "p",
+          "key-page-hint",
+          `已加载 ${loadState.count} 个 Key${loadState.done ? "（已全部加载）" : ""}`,
+        ),
+      );
+    }
+    if (!loadState.done) {
+      const more = make("button", "btn btn-ghost btn-small key-load-more", "加载更多");
+      more.type = "button";
+      more.addEventListener("click", () => {
+        loadRedisKeys(dbName, container, loadState, true);
+      });
+      footer.appendChild(more);
+    }
+    container.appendChild(footer);
+  } catch (err) {
+    if (state.sessionId !== sid) return;
+    if (err.code === "session_not_found") {
+      handleSessionLost();
+      return;
+    }
+    if (!append) {
+      container.replaceChildren(makeHint(`加载 Key 失败：${formatError(err)}`, true));
+    } else {
+      const oldFooter = container.querySelector(".key-page-footer");
+      if (oldFooter) oldFooter.remove();
+      const footer = make("div", "key-page-footer");
+      footer.appendChild(makeHint(`加载更多失败：${formatError(err)}`, true));
+      const retry = make("button", "btn btn-ghost btn-small", "重试");
+      retry.type = "button";
+      retry.addEventListener("click", () => {
+        loadRedisKeys(dbName, container, loadState, true);
+      });
+      footer.appendChild(retry);
+      container.appendChild(footer);
+    }
+  } finally {
+    loadState.loading = false;
+  }
+}
+
+function createKeyRow(dbName, keyInfo, container) {
+  const row = make("div", "table-row key-row");
+  const button = make("button", "table-name key-name", keyInfo.key);
+  button.type = "button";
+  const ttlText =
+    typeof keyInfo.ttl === "number" && keyInfo.ttl >= 0
+      ? `${keyInfo.ttl} 秒后过期`
+      : keyInfo.ttl === -1
+        ? "永不过期"
+        : "TTL 未知";
+  button.title = `点击生成预览命令\n类型：${keyInfo.type || "未知"} · ${ttlText}`;
+  button.addEventListener("click", () => {
+    container.querySelectorAll(".key-row.selected").forEach((node) => node.classList.remove("selected"));
+    row.classList.add("selected");
+    insertRedisPreview(dbName, keyInfo);
+  });
+  row.appendChild(button);
+  row.appendChild(make("span", "table-kind key-type", keyInfo.type || "?"));
+  if (typeof keyInfo.ttl === "number" && keyInfo.ttl >= 0) {
+    row.appendChild(make("span", "key-ttl", `${keyInfo.ttl}s`));
+  }
+  return row;
+}
+
+function quoteRedisArg(value) {
+  const text = String(value);
+  if (text && /^[A-Za-z0-9_:.\-@/]+$/.test(text)) return text;
+  return (
+    '"' +
+    text
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"')
+      .replace(/\n/g, "\\n")
+      .replace(/\r/g, "\\r")
+      .replace(/\t/g, "\\t") +
+    '"'
+  );
+}
+
+function insertRedisPreview(dbName, keyInfo) {
+  if (suggestions) suggestions.hide();
+  const arg = quoteRedisArg(keyInfo.key);
+  let command;
+  switch (keyInfo.type) {
+    case "string":
+      command = `GET ${arg}`;
+      break;
+    case "hash":
+      command = `HGETALL ${arg}`;
+      break;
+    case "list":
+      command = `LRANGE ${arg} 0 99`;
+      break;
+    case "set":
+      command = `SMEMBERS ${arg}`;
+      break;
+    case "zset":
+      command = `ZRANGE ${arg} 0 99 WITHSCORES`;
+      break;
+    case "stream":
+      command = `XRANGE ${arg} - +`;
+      break;
+    default:
+      command = `TYPE ${arg}`;
+  }
+  ui.editor.value = command;
+  if (Array.from(ui.queryDb.options).some((option) => option.value === dbName)) {
+    ui.queryDb.value = dbName;
+  }
+  ui.editor.focus();
+  ui.editor.setSelectionRange(command.length, command.length);
+  setStatus(`已插入 ${keyInfo.key} 的预览命令`);
 }
 
 async function loadTablesForNode(dbName, container, loadState) {
@@ -1039,8 +1301,9 @@ async function runQuery() {
   const selected = ui.editor.value.slice(ui.editor.selectionStart, ui.editor.selectionEnd);
   const sql = (selected.trim() ? selected : ui.editor.value).trim();
   if (!sql) {
-    setStatus("请输入 SQL", "error");
-    renderMessage({ kind: "error", title: "无法执行", lines: ["SQL 不能为空。"] });
+    const label = state.kind === "redis" ? "命令" : "SQL";
+    setStatus(`请输入${label}`, "error");
+    renderMessage({ kind: "error", title: "无法执行", lines: [`${label}不能为空。`] });
     switchTab("message");
     return;
   }
@@ -1065,7 +1328,12 @@ async function runQuery() {
     renderResult(result);
     renderMessage({
       kind: "success",
-      title: result.statementType === "exec" ? "执行成功" : "查询成功",
+      title:
+        state.kind === "redis"
+          ? "命令成功"
+          : result.statementType === "exec"
+            ? "执行成功"
+            : "查询成功",
       lines: successLines(result),
     });
     addHistory({
@@ -1396,11 +1664,17 @@ function bindEvents() {
   ui.toggleSidebarBtn.addEventListener("click", toggleSidebar);
   setupResultResizer();
   ui.connectForm.addEventListener("submit", handleConnect);
+  ui.kind.addEventListener("change", handleKindChange);
   ui.togglePasswordBtn.addEventListener("click", togglePasswordVisibility);
   ui.profileSelect.addEventListener("change", handleProfileSelect);
   ui.deleteProfileBtn.addEventListener("click", handleDeleteProfile);
   ui.disconnectBtn.addEventListener("click", handleDisconnect);
   ui.refreshDbsBtn.addEventListener("click", refreshDatabases);
+  ui.keyFilter.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    refreshDatabases();
+  });
   ui.runBtn.addEventListener("click", runQuery);
   ui.cancelBtn.addEventListener("click", cancelQuery);
   ui.editor.addEventListener("keydown", handleEditorKeydown);
@@ -1443,6 +1717,7 @@ async function init() {
     mirror: ui.mirror,
     popup: ui.suggest,
     isConnected: () => Boolean(state.sessionId),
+    getKind: () => state.kind,
     getDatabases: () => state.databases,
     getDefaultDatabase: () => state.defaultDatabase,
     getCurrentDatabase: () => ui.queryDb.value,
@@ -1453,6 +1728,7 @@ async function init() {
     getColumns,
   });
   bindEvents();
+  applyKindForm("mysql");
   updateControls();
   setStatus("未连接");
   await restoreConnForm();

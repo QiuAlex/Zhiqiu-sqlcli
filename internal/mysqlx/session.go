@@ -73,7 +73,7 @@ func (s *Session) poolFor(database string) (*sql.DB, error) {
 	if len(s.pools) >= maxPoolsPerSession {
 		return nil, fmt.Errorf("too many databases opened in one session (max %d)", maxPoolsPerSession)
 	}
-	mysqlCfg, err := s.cfg.DSN(database)
+	mysqlCfg, err := DSN(s.cfg, database)
 	if err != nil {
 		return nil, err
 	}
