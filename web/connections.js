@@ -1,4 +1,4 @@
-// Client helpers for saved MySQL connections.
+// Client helpers for saved MySQL/Redis connections.
 // Profiles and passwords live only in the server-side encrypted cache file.
 
 export async function listConnections(apiFetch) {

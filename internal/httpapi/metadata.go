@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"sqlclient/internal/mysqlx"
+	"sqlclient/internal/dbx"
 )
 
 type databasesResponse struct {
@@ -12,11 +12,15 @@ type databasesResponse struct {
 }
 
 type tablesResponse struct {
-	Tables []mysqlx.TableInfo `json:"tables"`
+	Tables []dbx.TableInfo `json:"tables"`
 }
 
 type columnsResponse struct {
-	Columns []mysqlx.ColumnInfo `json:"columns"`
+	Columns []dbx.ColumnInfo `json:"columns"`
+}
+
+type routinesResponse struct {
+	Routines []dbx.RoutineInfo `json:"routines"`
 }
 
 func (s *Server) metadataContext(r *http.Request) (context.Context, context.CancelFunc) {
@@ -32,7 +36,7 @@ func (s *Server) handleDatabases(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := s.metadataContext(r)
 	defer cancel()
 
-	databases, err := s.cfg.Backend.Databases(ctx, sid)
+	databases, err := s.databasesBackend(ctx, sid)
 	if err != nil {
 		s.writeBackendError(w, err)
 		return
@@ -50,16 +54,20 @@ func (s *Server) handleTables(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "数据库名不能为空")
 		return
 	}
+	if s.cfg.MySQL == nil {
+		writeError(w, http.StatusNotFound, "session_not_found", "会话不存在或已过期，请重新连接")
+		return
+	}
 	ctx, cancel := s.metadataContext(r)
 	defer cancel()
 
-	tables, err := s.cfg.Backend.Tables(ctx, sid, database)
+	tables, err := s.cfg.MySQL.Tables(ctx, sid, database)
 	if err != nil {
 		s.writeBackendError(w, err)
 		return
 	}
 	if tables == nil {
-		tables = []mysqlx.TableInfo{}
+		tables = []dbx.TableInfo{}
 	}
 	writeJSON(w, http.StatusOK, tablesResponse{Tables: tables})
 }
@@ -76,16 +84,45 @@ func (s *Server) handleColumns(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "表名不能为空")
 		return
 	}
+	if s.cfg.MySQL == nil {
+		writeError(w, http.StatusNotFound, "session_not_found", "会话不存在或已过期，请重新连接")
+		return
+	}
 	ctx, cancel := s.metadataContext(r)
 	defer cancel()
 
-	columns, err := s.cfg.Backend.Columns(ctx, sid, database, table)
+	columns, err := s.cfg.MySQL.Columns(ctx, sid, database, table)
 	if err != nil {
 		s.writeBackendError(w, err)
 		return
 	}
 	if columns == nil {
-		columns = []mysqlx.ColumnInfo{}
+		columns = []dbx.ColumnInfo{}
 	}
 	writeJSON(w, http.StatusOK, columnsResponse{Columns: columns})
+}
+
+func (s *Server) handleRoutines(w http.ResponseWriter, r *http.Request) {
+	sid := r.PathValue("sid")
+	database := r.PathValue("db")
+	if database == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "数据库名不能为空")
+		return
+	}
+	if s.cfg.MySQL == nil {
+		writeError(w, http.StatusNotFound, "session_not_found", "会话不存在或已过期，请重新连接")
+		return
+	}
+	ctx, cancel := s.metadataContext(r)
+	defer cancel()
+
+	routines, err := s.cfg.MySQL.Routines(ctx, sid, database)
+	if err != nil {
+		s.writeBackendError(w, err)
+		return
+	}
+	if routines == nil {
+		routines = []dbx.RoutineInfo{}
+	}
+	writeJSON(w, http.StatusOK, routinesResponse{Routines: routines})
 }

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"sqlclient/internal/mysqlx"
+	"sqlclient/internal/dbx"
 )
 
 func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
@@ -16,7 +16,7 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "session_not_found", "会话不存在或已过期，请重新连接")
 		return
 	}
-	var req mysqlx.QueryRequest
+	var req dbx.QueryRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -35,7 +35,7 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.QueryTimeout)
 	defer cancel()
 
-	result, err := s.cfg.Backend.Query(ctx, sid, req, s.cfg.ReadOnly)
+	result, err := s.queryBackend(ctx, sid, req, s.cfg.ReadOnly)
 	if err != nil {
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
@@ -49,7 +49,7 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if result.Columns == nil {
-		result.Columns = []mysqlx.ColumnMeta{}
+		result.Columns = []dbx.ColumnMeta{}
 	}
 	if result.Rows == nil {
 		result.Rows = [][]any{}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sqlclient/internal/connstore"
+	"sqlclient/internal/dbx"
 	"sqlclient/internal/mysqlx"
 )
 
@@ -14,7 +15,8 @@ const defaultMaxBodyBytes = 1 << 20 // 1 MiB
 
 // Config configures a Server.
 type Config struct {
-	Backend        mysqlx.Backend
+	MySQL          mysqlx.Backend
+	Redis          dbx.KeyBackend
 	Connections    *connstore.Store
 	StaticFS       fs.FS
 	ReadOnly       bool
@@ -64,6 +66,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{sid}/databases", s.handleDatabases)
 	mux.HandleFunc("GET /api/sessions/{sid}/databases/{db}/tables", s.handleTables)
 	mux.HandleFunc("GET /api/sessions/{sid}/databases/{db}/tables/{table}/columns", s.handleColumns)
+	mux.HandleFunc("GET /api/sessions/{sid}/databases/{db}/routines", s.handleRoutines)
+	mux.HandleFunc("GET /api/sessions/{sid}/redis/keys", s.handleRedisKeys)
 	mux.HandleFunc("POST /api/sessions/{sid}/query", s.handleQuery)
 	mux.HandleFunc("GET /api/connections", s.handleListConnections)
 	mux.HandleFunc("POST /api/connections", s.handleSaveConnection)

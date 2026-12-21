@@ -23,6 +23,7 @@ type fakeBackend struct {
 	databasesFn  func(ctx context.Context, id string) ([]string, error)
 	tablesFn     func(ctx context.Context, id, db string) ([]mysqlx.TableInfo, error)
 	columnsFn    func(ctx context.Context, id, db, table string) ([]mysqlx.ColumnInfo, error)
+	routinesFn   func(ctx context.Context, id, db string) ([]mysqlx.RoutineInfo, error)
 	queryFn      func(ctx context.Context, id string, req mysqlx.QueryRequest, readOnly bool) (mysqlx.QueryResult, error)
 
 	closedAll bool
@@ -63,6 +64,13 @@ func (f *fakeBackend) Columns(ctx context.Context, id, db, table string) ([]mysq
 	return []mysqlx.ColumnInfo{{Name: "id", Type: "int", Nullable: false, Key: "PRI"}}, nil
 }
 
+func (f *fakeBackend) Routines(ctx context.Context, id, db string) ([]mysqlx.RoutineInfo, error) {
+	if f.routinesFn != nil {
+		return f.routinesFn(ctx, id, db)
+	}
+	return []mysqlx.RoutineInfo{{Name: "rebuild_cache", Type: "PROCEDURE"}}, nil
+}
+
 func (f *fakeBackend) Query(ctx context.Context, id string, req mysqlx.QueryRequest, readOnly bool) (mysqlx.QueryResult, error) {
 	if f.queryFn != nil {
 		return f.queryFn(ctx, id, req, readOnly)
@@ -83,7 +91,7 @@ var _ mysqlx.Backend = (*fakeBackend)(nil)
 func newTestServer(t *testing.T, fake *fakeBackend, mutate func(*Config)) *httptest.Server {
 	t.Helper()
 	cfg := Config{
-		Backend:        fake,
+		MySQL:          fake,
 		StaticFS:       fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>ok</html>")}},
 		MaxRows:        100,
 		MaxSQLLength:   1024,
@@ -580,7 +588,7 @@ func TestQueryValidationAndErrors(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/sessions/s1/query", strings.NewReader(`{"sql":"SELECT SLEEP(1)"}`)).WithContext(reqCtx)
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
-		New(Config{Backend: fake, MaxSQLLength: 1024}).Handler().ServeHTTP(rec, req)
+		New(Config{MySQL: fake, MaxSQLLength: 1024}).Handler().ServeHTTP(rec, req)
 		if rec.Code != 499 || !strings.Contains(rec.Body.String(), `"query_canceled"`) {
 			t.Fatalf("status = %d body = %s, want 499 query_canceled", rec.Code, rec.Body.String())
 		}
@@ -618,6 +626,45 @@ func TestPanicRecovery(t *testing.T) {
 	resp := doJSON(t, srv, http.MethodGet, "/api/sessions/s1/databases", "", nil)
 	if resp.StatusCode != http.StatusInternalServerError || errorCode(t, resp) != "internal_error" {
 		t.Fatalf("status = %d, want 500 internal_error", resp.StatusCode)
+	}
+}
+
+func TestRoutines(t *testing.T) {
+	var gotID, gotDB string
+	fake := &fakeBackend{
+		routinesFn: func(_ context.Context, id, db string) ([]mysqlx.RoutineInfo, error) {
+			gotID, gotDB = id, db
+			return []mysqlx.RoutineInfo{
+				{Name: "rebuild_cache", Type: "PROCEDURE", Comment: "刷新缓存"},
+				{Name: "order_total", Type: "FUNCTION", Returns: "decimal(10,2)"},
+			}, nil
+		},
+	}
+	srv := newTestServer(t, fake, nil)
+	resp := doJSON(t, srv, http.MethodGet, "/api/sessions/s1/databases/app/routines", "", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("routines status = %d, code = %s", resp.StatusCode, errorCode(t, resp))
+	}
+	if gotID != "s1" || gotDB != "app" {
+		t.Fatalf("routines called with id=%q db=%q", gotID, gotDB)
+	}
+	body := decodeBody[routinesResponse](t, resp)
+	if len(body.Routines) != 2 || body.Routines[0].Type != "PROCEDURE" || body.Routines[1].Returns != "decimal(10,2)" {
+		t.Fatalf("routines = %+v", body.Routines)
+	}
+
+	fake.routinesFn = func(context.Context, string, string) ([]mysqlx.RoutineInfo, error) { return nil, nil }
+	resp = doJSON(t, srv, http.MethodGet, "/api/sessions/s1/databases/app/routines", "", nil)
+	if raw := readAllString(t, resp); !strings.Contains(raw, `"routines":[]`) {
+		t.Fatalf("nil list must encode as [], got %s", raw)
+	}
+
+	fake.routinesFn = func(context.Context, string, string) ([]mysqlx.RoutineInfo, error) {
+		return nil, mysqlx.ErrSessionNotFound
+	}
+	resp = doJSON(t, srv, http.MethodGet, "/api/sessions/missing/databases/app/routines", "", nil)
+	if resp.StatusCode != http.StatusNotFound || errorCode(t, resp) != "session_not_found" {
+		t.Fatalf("status = %d, code = %s", resp.StatusCode, errorCode(t, resp))
 	}
 }
 

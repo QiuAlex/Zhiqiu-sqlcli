@@ -107,3 +107,38 @@ func (s *Session) Columns(ctx context.Context, database, table string) ([]Column
 	}
 	return columns, nil
 }
+
+// Routines lists stored procedures and functions in a schema.
+func (s *Session) Routines(ctx context.Context, database string) ([]RoutineInfo, error) {
+	if err := validateDatabaseName(database); err != nil {
+		return nil, err
+	}
+	rows, err := s.root.QueryContext(ctx,
+		"SELECT ROUTINE_NAME, ROUTINE_TYPE, DTD_IDENTIFIER, ROUTINE_COMMENT "+
+			"FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ? "+
+			"ORDER BY ROUTINE_TYPE, ROUTINE_NAME",
+		database,
+	)
+	if err != nil {
+		return nil, &QueryError{Op: "list routines", Err: err}
+	}
+	defer rows.Close()
+
+	routines := make([]RoutineInfo, 0, 16)
+	for rows.Next() {
+		var name, kind, returns, comment sql.NullString
+		if err := rows.Scan(&name, &kind, &returns, &comment); err != nil {
+			return nil, &QueryError{Op: "list routines", Err: err}
+		}
+		routines = append(routines, RoutineInfo{
+			Name:    name.String,
+			Type:    kind.String,
+			Returns: returns.String,
+			Comment: comment.String,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, &QueryError{Op: "list routines", Err: err}
+	}
+	return routines, nil
+}

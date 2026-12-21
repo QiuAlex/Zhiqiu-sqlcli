@@ -1,7 +1,7 @@
-// Package connstore persists saved MySQL connection profiles in an encrypted
-// local cache file. Connection metadata and passwords are serialized to JSON,
-// encrypted with AES-256-GCM, and written atomically with mode 0600. The random
-// master key lives in a separate 0600 key file in the same directory.
+// Package connstore persists saved MySQL/Redis connection profiles in an
+// encrypted local cache file. Connection metadata and passwords are serialized
+// to JSON, encrypted with AES-256-GCM, and written atomically with mode 0600.
+// The random master key lives in a separate 0600 key file in the same directory.
 package connstore
 
 import (
@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"sqlclient/internal/dbx"
 )
 
 const (
@@ -27,7 +29,7 @@ const (
 	keyFileName  = "secret.key"
 	maxProfiles  = 30
 	keySize      = 32
-	fileVersion  = 1
+	fileVersion  = 2
 )
 
 // ValidationError reports invalid connection input.
@@ -40,6 +42,7 @@ func (e *ValidationError) Error() string { return e.Message }
 
 // Input is the payload used to create or update a saved connection.
 type Input struct {
+	Kind         string `json:"kind"`
 	Host         string `json:"host"`
 	Port         int    `json:"port"`
 	User         string `json:"user"`
@@ -54,6 +57,7 @@ type Input struct {
 type View struct {
 	ID           string `json:"id"`
 	Label        string `json:"label"`
+	Kind         string `json:"kind"`
 	Host         string `json:"host"`
 	Port         int    `json:"port"`
 	User         string `json:"user"`
@@ -66,6 +70,7 @@ type View struct {
 
 type storedProfile struct {
 	ID           string `json:"id"`
+	Kind         string `json:"kind"`
 	Host         string `json:"host"`
 	Port         int    `json:"port"`
 	User         string `json:"user"`
@@ -254,39 +259,24 @@ func (s *Store) persistLocked(next map[string]storedProfile) error {
 }
 
 func normalizeInput(input Input) (storedProfile, error) {
-	host := strings.TrimSpace(input.Host)
-	if host == "" {
-		host = "127.0.0.1"
+	conn := dbx.ConnConfig{
+		Kind:     input.Kind,
+		Host:     input.Host,
+		Port:     input.Port,
+		User:     input.User,
+		Database: input.Database,
+		TLS:      input.TLS,
+	}.Normalize()
+	if err := conn.Validate(); err != nil {
+		var verr *dbx.ValidationError
+		if errors.As(err, &verr) {
+			return storedProfile{}, &ValidationError{Field: verr.Field, Message: verr.Message}
+		}
+		return storedProfile{}, &ValidationError{Message: err.Error()}
 	}
-	if strings.ContainsAny(host, " \t\r\n/\\") {
-		return storedProfile{}, &ValidationError{Field: "host", Message: "主机名无效"}
-	}
-	port := input.Port
-	if port == 0 {
-		port = 3306
-	}
-	if port < 1 || port > 65535 {
-		return storedProfile{}, &ValidationError{Field: "port", Message: "端口必须在 1-65535 之间"}
-	}
-	user := strings.TrimSpace(input.User)
-	if user == "" {
-		return storedProfile{}, &ValidationError{Field: "user", Message: "用户名不能为空"}
-	}
-	if len(user) > 128 {
-		return storedProfile{}, &ValidationError{Field: "user", Message: "用户名过长"}
-	}
-	database := strings.TrimSpace(input.Database)
-	if len(database) > 128 {
-		return storedProfile{}, &ValidationError{Field: "database", Message: "数据库名过长"}
-	}
-	tlsMode := strings.ToLower(strings.TrimSpace(input.TLS))
-	if tlsMode == "" {
-		tlsMode = "preferred"
-	}
-	switch tlsMode {
-	case "preferred", "false", "true", "skip-verify":
-	default:
-		return storedProfile{}, &ValidationError{Field: "tls", Message: "TLS 模式无效"}
+	if conn.Kind == dbx.KindRedis {
+		dbIndex, _ := dbx.ParseRedisDB(conn.Database)
+		conn.Database = strconv.Itoa(dbIndex)
 	}
 
 	password := ""
@@ -294,18 +284,20 @@ func normalizeInput(input Input) (storedProfile, error) {
 		password = input.Password
 	}
 	return storedProfile{
-		Host:         host,
-		Port:         port,
-		User:         user,
+		Kind:         conn.Kind,
+		Host:         conn.Host,
+		Port:         conn.Port,
+		User:         conn.User,
 		Password:     password,
-		Database:     database,
-		TLS:          tlsMode,
+		Database:     conn.Database,
+		TLS:          conn.TLS,
 		SavePassword: input.SavePassword,
 	}, nil
 }
 
 func normalizeStored(profile storedProfile) (storedProfile, error) {
 	normalized, err := normalizeInput(Input{
+		Kind:         profile.Kind,
 		Host:         profile.Host,
 		Port:         profile.Port,
 		User:         profile.User,
@@ -324,6 +316,7 @@ func normalizeStored(profile storedProfile) (storedProfile, error) {
 
 func profileID(profile storedProfile) string {
 	parts := []string{
+		profile.Kind,
 		profile.Host,
 		strconv.Itoa(profile.Port),
 		profile.User,
@@ -336,19 +329,29 @@ func profileID(profile storedProfile) string {
 
 func viewOf(profile storedProfile) View {
 	label := fmt.Sprintf("%s@%s:%d", profile.User, profile.Host, profile.Port)
-	if profile.Database != "" {
+	if profile.Kind == dbx.KindRedis {
+		label = fmt.Sprintf("%s:%d", profile.Host, profile.Port)
+		if profile.User != "" {
+			label = profile.User + "@" + label
+		}
+		label = "Redis · " + label
+		if profile.Database != "" {
+			label += " / db" + profile.Database
+		}
+	} else if profile.Database != "" {
 		label += " / " + profile.Database
 	}
 	return View{
 		ID:           profile.ID,
 		Label:        label,
+		Kind:         profile.Kind,
 		Host:         profile.Host,
 		Port:         profile.Port,
 		User:         profile.User,
 		Database:     profile.Database,
 		TLS:          profile.TLS,
 		SavePassword: profile.SavePassword,
-		HasPassword:  profile.SavePassword,
+		HasPassword:  profile.SavePassword && profile.Password != "",
 		UpdatedAt:    profile.UpdatedAt,
 	}
 }

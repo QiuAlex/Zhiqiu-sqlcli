@@ -12,18 +12,24 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+
+	"sqlclient/internal/dbx"
 )
 
 // ManagerOptions configures a Manager.
 type ManagerOptions struct {
 	MaxSessions int
+	// Limiter optionally shares the session budget across backends; when nil
+	// the manager uses a private limiter of MaxSessions.
+	Limiter     *dbx.SessionLimiter
 	SessionIdle time.Duration
 	MaxRows     int
 }
 
 // Manager owns all live MySQL sessions.
 type Manager struct {
-	opts ManagerOptions
+	opts    ManagerOptions
+	limiter *dbx.SessionLimiter
 
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -44,8 +50,13 @@ func NewManager(opts ManagerOptions) *Manager {
 	if opts.MaxRows <= 0 {
 		opts.MaxRows = 1000
 	}
+	limiter := opts.Limiter
+	if limiter == nil {
+		limiter = dbx.NewSessionLimiter(opts.MaxSessions)
+	}
 	return &Manager{
 		opts:     opts,
+		limiter:  limiter,
 		sessions: make(map[string]*Session),
 		now:      time.Now,
 	}
@@ -58,8 +69,11 @@ func (m *Manager) Connect(ctx context.Context, cfg ConnConfig) (SessionInfo, err
 	if err := cfg.Validate(); err != nil {
 		return SessionInfo{}, err
 	}
+	if cfg.Kind != dbx.KindMySQL {
+		return SessionInfo{}, &ValidationError{Field: "kind", Message: "MySQL 后端只接受 mysql 连接"}
+	}
 
-	mysqlCfg, err := cfg.DSN(cfg.Database)
+	mysqlCfg, err := DSN(cfg, cfg.Database)
 	if err != nil {
 		return SessionInfo{}, &DialError{Err: err}
 	}
@@ -96,17 +110,17 @@ func (m *Manager) Connect(ctx context.Context, cfg ConnConfig) (SessionInfo, err
 	}
 	s.touch()
 
-	m.mu.Lock()
-	if len(m.sessions) >= m.opts.MaxSessions {
-		m.mu.Unlock()
+	if !m.limiter.Acquire() {
 		s.Close()
 		return SessionInfo{}, ErrTooManySessions
 	}
+	m.mu.Lock()
 	m.sessions[id] = s
 	m.mu.Unlock()
 
 	return SessionInfo{
 		SessionID:     id,
+		Kind:          dbx.KindMySQL,
 		ServerVersion: version,
 		Database:      cfg.Database,
 	}, nil
@@ -163,6 +177,7 @@ func (m *Manager) Disconnect(id string) bool {
 	}
 	m.mu.Unlock()
 	if ok {
+		m.limiter.Release()
 		s.Close()
 	}
 	return ok
@@ -195,6 +210,15 @@ func (m *Manager) Columns(ctx context.Context, id, db, table string) ([]ColumnIn
 	return s.Columns(ctx, db, table)
 }
 
+// Routines lists stored procedures and functions in a schema.
+func (m *Manager) Routines(ctx context.Context, id, db string) ([]RoutineInfo, error) {
+	s, ok := m.get(id)
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+	return s.Routines(ctx, db)
+}
+
 // Query executes one SQL statement in the session.
 func (m *Manager) Query(ctx context.Context, id string, req QueryRequest, readOnly bool) (QueryResult, error) {
 	s, ok := m.get(id)
@@ -219,6 +243,7 @@ func (m *Manager) closeIdle(now time.Time) int {
 	}
 	m.mu.Unlock()
 	for _, s := range stale {
+		m.limiter.Release()
 		s.Close()
 	}
 	return len(stale)
@@ -256,6 +281,7 @@ func (m *Manager) CloseAll() {
 	}
 	m.mu.Unlock()
 	for _, s := range sessions {
+		m.limiter.Release()
 		s.Close()
 	}
 }

@@ -5,18 +5,39 @@ import (
 	"errors"
 	"net/http"
 
-	"sqlclient/internal/mysqlx"
+	"sqlclient/internal/dbx"
 )
 
 func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
-	var cfg mysqlx.ConnConfig
+	var cfg dbx.ConnConfig
 	if !readJSON(w, r, &cfg) {
 		return
 	}
+	cfg = cfg.Normalize()
+
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.ConnectTimeout)
 	defer cancel()
 
-	info, err := s.cfg.Backend.Connect(ctx, cfg)
+	var backend dbx.Backend
+	switch cfg.Kind {
+	case dbx.KindMySQL:
+		if s.cfg.MySQL == nil {
+			writeError(w, http.StatusServiceUnavailable, "backend_unavailable", "MySQL 后端未启用")
+			return
+		}
+		backend = s.cfg.MySQL
+	case dbx.KindRedis:
+		if s.cfg.Redis == nil {
+			writeError(w, http.StatusServiceUnavailable, "backend_unavailable", "Redis 后端未启用")
+			return
+		}
+		backend = s.cfg.Redis
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_request", "连接类型必须是 mysql 或 redis")
+		return
+	}
+
+	info, err := backend.Connect(ctx, cfg)
 	if err != nil {
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
@@ -33,9 +54,49 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDisconnect(w http.ResponseWriter, r *http.Request) {
 	sid := r.PathValue("sid")
-	if sid == "" || !s.cfg.Backend.Disconnect(sid) {
+	if sid == "" {
+		writeError(w, http.StatusNotFound, "session_not_found", "会话不存在或已过期，请重新连接")
+		return
+	}
+	disconnected := false
+	if s.cfg.MySQL != nil {
+		disconnected = s.cfg.MySQL.Disconnect(sid)
+	}
+	if !disconnected && s.cfg.Redis != nil {
+		disconnected = s.cfg.Redis.Disconnect(sid)
+	}
+	if !disconnected {
 		writeError(w, http.StatusNotFound, "session_not_found", "会话不存在或已过期，请重新连接")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// queryBackend routes a query to the backend that owns sid. MySQL is tried
+// first; an unknown session falls through to Redis.
+func (s *Server) queryBackend(ctx context.Context, sid string, req dbx.QueryRequest, readOnly bool) (dbx.QueryResult, error) {
+	if s.cfg.MySQL != nil {
+		result, err := s.cfg.MySQL.Query(ctx, sid, req, readOnly)
+		if !errors.Is(err, dbx.ErrSessionNotFound) {
+			return result, err
+		}
+	}
+	if s.cfg.Redis != nil {
+		return s.cfg.Redis.Query(ctx, sid, req, readOnly)
+	}
+	return dbx.QueryResult{}, dbx.ErrSessionNotFound
+}
+
+// databasesBackend returns databases for whichever backend owns sid.
+func (s *Server) databasesBackend(ctx context.Context, sid string) ([]string, error) {
+	if s.cfg.MySQL != nil {
+		databases, err := s.cfg.MySQL.Databases(ctx, sid)
+		if !errors.Is(err, dbx.ErrSessionNotFound) {
+			return databases, err
+		}
+	}
+	if s.cfg.Redis != nil {
+		return s.cfg.Redis.Databases(ctx, sid)
+	}
+	return nil, dbx.ErrSessionNotFound
 }
