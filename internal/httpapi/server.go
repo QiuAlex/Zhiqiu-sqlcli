@@ -66,6 +66,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{sid}/databases", s.handleDatabases)
 	mux.HandleFunc("GET /api/sessions/{sid}/databases/{db}/tables", s.handleTables)
 	mux.HandleFunc("GET /api/sessions/{sid}/databases/{db}/tables/{table}/columns", s.handleColumns)
+	mux.HandleFunc("GET /api/sessions/{sid}/databases/{db}/routines", s.handleRoutines)
 	mux.HandleFunc("GET /api/sessions/{sid}/redis/keys", s.handleRedisKeys)
 	mux.HandleFunc("POST /api/sessions/{sid}/query", s.handleQuery)
 	mux.HandleFunc("GET /api/connections", s.handleListConnections)

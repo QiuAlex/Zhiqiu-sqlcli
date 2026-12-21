@@ -77,6 +77,14 @@ type TableInfo struct {
 	Comment string `json:"comment"`
 }
 
+// RoutineInfo describes a stored procedure or function for the object tree.
+type RoutineInfo struct {
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	Returns string `json:"returns,omitempty"`
+	Comment string `json:"comment,omitempty"`
+}
+
 // ColumnInfo describes a table column.
 type ColumnInfo struct {
 	Name     string  `json:"name"`

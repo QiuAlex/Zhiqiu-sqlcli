@@ -19,6 +19,10 @@ type columnsResponse struct {
 	Columns []dbx.ColumnInfo `json:"columns"`
 }
 
+type routinesResponse struct {
+	Routines []dbx.RoutineInfo `json:"routines"`
+}
+
 func (s *Server) metadataContext(r *http.Request) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(r.Context(), s.cfg.QueryTimeout)
 }
@@ -96,4 +100,29 @@ func (s *Server) handleColumns(w http.ResponseWriter, r *http.Request) {
 		columns = []dbx.ColumnInfo{}
 	}
 	writeJSON(w, http.StatusOK, columnsResponse{Columns: columns})
+}
+
+func (s *Server) handleRoutines(w http.ResponseWriter, r *http.Request) {
+	sid := r.PathValue("sid")
+	database := r.PathValue("db")
+	if database == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "数据库名不能为空")
+		return
+	}
+	if s.cfg.MySQL == nil {
+		writeError(w, http.StatusNotFound, "session_not_found", "会话不存在或已过期，请重新连接")
+		return
+	}
+	ctx, cancel := s.metadataContext(r)
+	defer cancel()
+
+	routines, err := s.cfg.MySQL.Routines(ctx, sid, database)
+	if err != nil {
+		s.writeBackendError(w, err)
+		return
+	}
+	if routines == nil {
+		routines = []dbx.RoutineInfo{}
+	}
+	writeJSON(w, http.StatusOK, routinesResponse{Routines: routines})
 }

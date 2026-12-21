@@ -16,6 +16,7 @@ type (
 	SessionInfo     = dbx.SessionInfo
 	TableInfo       = dbx.TableInfo
 	ColumnInfo      = dbx.ColumnInfo
+	RoutineInfo     = dbx.RoutineInfo
 	ColumnMeta      = dbx.ColumnMeta
 	QueryRequest    = dbx.QueryRequest
 	QueryResult     = dbx.QueryResult
@@ -41,4 +42,5 @@ type Backend interface {
 	dbx.Backend
 	Tables(ctx context.Context, id, db string) ([]TableInfo, error)
 	Columns(ctx context.Context, id, db, table string) ([]ColumnInfo, error)
+	Routines(ctx context.Context, id, db string) ([]RoutineInfo, error)
 }

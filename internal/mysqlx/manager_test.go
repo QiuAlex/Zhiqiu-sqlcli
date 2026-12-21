@@ -37,6 +37,9 @@ func TestManagerMissingSession(t *testing.T) {
 	if _, err := m.Columns(ctx, "nope", "db", "t"); !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("Columns error = %v, want ErrSessionNotFound", err)
 	}
+	if _, err := m.Routines(ctx, "nope", "db"); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("Routines error = %v, want ErrSessionNotFound", err)
+	}
 	if _, err := m.Query(ctx, "nope", QueryRequest{SQL: "SELECT 1"}, false); !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("Query error = %v, want ErrSessionNotFound", err)
 	}

@@ -7,8 +7,8 @@
 范围内：
 
 - 连接 MySQL（TCP，可选数据库与 TLS 模式）与 Redis（TCP，可选 ACL 用户名/密码、DB 编号、TLS 模式），断开后关闭连接池/客户端。
-- MySQL 左侧对象树：数据库 → 表/视图 → 字段（按需加载）。
-- Redis 左侧对象面板：逻辑数据库（`db0`…）→ 按需 `SCAN` 分页加载 Key（支持匹配模式、加载更多），显示类型与 TTL，点击 Key 生成对应的预览命令。
+- MySQL 左侧对象树：数据库 → 可折叠分组（表/视图、存储过程、函数）；表字段默认折叠，点击表行“字段”按钮按需加载；存储过程/函数点击自动执行 `SHOW CREATE` 查看定义。
+- Redis 左侧对象面板：逻辑数据库（`db0`…）→ 按需 `SCAN` 分页加载 Key（支持匹配模式、加载更多），显示类型与 TTL，点击 Key 自动生成并执行对应的预览命令。
 - SQL / Redis 命令执行：单条语句或命令、支持执行选中文本、超时、浏览器端取消、最大行数截断。
 - 结果展示：列名与类型、表格、`NULL` 与二进制值可辨识、耗时、影响行数；MySQL 与 Redis 共用结果表格、历史、复制与导出 CSV。
 - 可选只读模式（MySQL 关键字白名单；Redis 只读命令/子命令白名单）与 HTTP Basic Auth；默认只监听回环地址。
@@ -43,7 +43,7 @@ internal/mysqlx/        MySQL 核心层
   types.go              dbx 类型的别名与 MySQL Backend 接口
   manager.go            会话管理器、连接池工厂、空闲回收、会话上限
   session.go            会话生命周期与按数据库连接池
-  metadata.go           databases / tables / columns 查询
+  metadata.go           databases / tables / columns / routines 查询
   query.go              语句分类、只读判断、查询与写操作执行
   convert.go            结果值转换
 internal/redisx/        Redis 核心层
@@ -169,6 +169,7 @@ Redis 服务端错误：
 | GET | `/api/sessions/{sid}/databases` | MySQL 返回 `{databases:[...]}`；Redis 返回 `{databases:["db0",...]}` |
 | GET | `/api/sessions/{sid}/databases/{db}/tables` | 仅 MySQL，返回 `{tables:[{name,type,comment}]}` |
 | GET | `/api/sessions/{sid}/databases/{db}/tables/{table}/columns` | 仅 MySQL，返回 `{columns:[{name,type,nullable,key,default,extra,comment}]}` |
+| GET | `/api/sessions/{sid}/databases/{db}/routines` | 仅 MySQL，返回 `{routines:[{name,type,returns,comment}]}`（`type` 为 `PROCEDURE` 或 `FUNCTION`，来自 `information_schema.ROUTINES`） |
 | GET | `/api/sessions/{sid}/redis/keys` | 仅 Redis，查询参数 `db`（`db0`/`0`，空则默认 DB）、`cursor`（无符号整数，默认 0）、`match`（glob，默认 `*`）、`count`（1–500，默认 100）；返回 `{keys:[{key,type,ttl}],cursor,done}` |
 | POST | `/api/sessions/{sid}/query` | 请求 `{sql,database}`；MySQL 执行 SQL，Redis 执行单条命令（`database` 为 `dbN` 或空）；返回统一结果结构 |
 | GET | `/api/connections` | 列出保存的连接（不含密码，包含 `kind`、`hasPassword` 等字段） |
@@ -179,7 +180,7 @@ Redis 服务端错误：
 分发与校验：
 
 - `/api/connect` 按归一化后的 `kind` 路由到对应后端；未知类型返回 `400 invalid_request`，后端未启用返回 `503 backend_unavailable`。
-- 会话查询/数据库列表/断开按“先 MySQL，未命中会话（`ErrSessionNotFound`）再 Redis”的顺序分发；`/redis/keys` 只访问 Redis；`/tables`、`/columns` 只访问 MySQL。
+- 会话查询/数据库列表/断开按“先 MySQL，未命中会话（`ErrSessionNotFound`）再 Redis”的顺序分发；`/redis/keys` 只访问 Redis；`/tables`、`/columns`、`/routines` 只访问 MySQL。
 - 请求体上限 1 MiB，只接受单个 JSON 对象且拒绝未知字段；SQL/命令长度上限 256 KiB；数据库名、表名、Key 匹配模式长度受限；MySQL 元数据查询全部使用占位符参数，不拼接用户输入；Redis 命令参数由解析器生成并通过 `Do` 逐参数发送，不拼接协议文本。
 
 ## 8. 安全设计
@@ -196,15 +197,16 @@ Redis 服务端错误：
 
 ## 9. 前端设计
 
-- 布局：顶部状态栏（含左侧栏收起/展开按钮）；左侧连接表单与对象树；右侧工具栏（目标库/DB 选择、执行、取消、耗时状态）、编辑器、可拖动分隔条、结果/消息/历史标签页；分隔条支持指针拖动与 `↑/↓` 键盘调整，侧栏折叠状态和结果区高度比例存于 `localStorage` 的 `sqlclient.ui.layout.v1`。
-- 连接表单：新增“连接类型”（MySQL/Redis）选择；切换类型时自动调整默认端口（3306/6379）、用户名/数据库标签与占位符、密码占位符、TLS 默认值（Redis 默认 `false` 并禁用 `preferred` 选项）、编辑器占位符与刷新按钮提示。MySQL 下用户名必填；Redis 下用户名可选、数据库为 DB 编号。
-- 状态：`sessionId`、`kind`（当前后端）、`formKind`、当前库/DB、当前结果、历史记录、保存的连接列表、侧栏折叠状态与结果区比例；历史记录最多 50 条存 `localStorage`，MySQL 与 Redis 共用。
-- MySQL 交互：`Ctrl/Cmd+Enter` 执行选中内容或全部 SQL；`Tab` 插入缩进；查询中显示取消按钮；对象树点击表名自动插入 `SELECT * FROM \`db\`.\`table\` LIMIT 100` 并按需加载字段。
-- Redis 交互：左侧显示 `db0`… 节点，展开后请求 `/api/sessions/{sid}/redis/keys`（每页 100 个）并渲染 Key 行（Key 名、类型标签、TTL 秒数/无过期）；“匹配模式”输入框回车或点击“刷新”重新加载；`done=false` 时提供“加载更多”追加下一页。点击 Key 生成预览命令（字符串 `GET`、Hash `HGETALL`、列表 `LRANGE key 0 99`、集合 `SMEMBERS`、有序集合 `ZRANGE key 0 99 WITHSCORES`、Stream `XRANGE key - +`；特殊字符使用双引号转义），并选中对应 DB。工具栏“数据库”标签在 Redis 下显示为“DB”。
+- 布局：顶部状态栏（含左侧栏收起/展开按钮，中间居中显示连接状态与连接对象，如 `已连接 · MySQL 8.0.31 · root@host:port / db` 或 `已连接 · Redis · host:port / dbN`，未连接时显示“未连接”）；左侧连接操作区（“连接”按钮、“断开”按钮）与对象面板（头部“schema”“刷新”按钮，对象树只显示默认数据库和勾选的数据库）；右侧工具栏（目标库/DB 选择、执行、取消、耗时状态）、编辑器、可拖动分隔条、结果/消息/历史标签页；分隔条支持指针拖动与 `↑/↓` 键盘调整，侧栏折叠状态和结果区高度比例存于 `localStorage` 的 `sqlclient.ui.layout.v1`。
+- 连接弹窗：点击左侧“连接”按钮打开模态连接配置窗口（`role="dialog"`，包含保存的连接、连接类型、主机/端口、用户名、密码、记住密码、数据库、TLS 模式与连接按钮）；支持“关闭”按钮、点击遮罩与 `Esc` 关闭；打开时聚焦主机输入框，关闭后焦点回到“连接”按钮；连接成功后自动关闭，连接失败/保存配置失败在弹窗与状态栏提示；会话失效时自动打开弹窗显示原因。切换类型时自动调整默认端口（3306/6379）、用户名/数据库标签与占位符、密码占位符、TLS 默认值（Redis 默认 `false` 并禁用 `preferred` 选项）、编辑器占位符与刷新按钮提示。MySQL 下用户名必填；Redis 下用户名可选、数据库为 DB 编号。
+- 状态：`sessionId`、`kind`（当前后端）、`formKind`、当前库/DB、当前结果、历史记录、保存的连接列表、已选数据库集合 `selectedDbs`、侧栏折叠状态与结果区比例；历史记录最多 50 条存 `localStorage`，MySQL 与 Redis 共用。
+- 数据库显示选择：对象面板“schema”按钮打开模态数据库列表（默认数据库固定勾选并标注“默认”，其余可多选，勾选即时刷新对象树）；对象树只显示默认数据库与勾选的数据库，未选择时显示“未选择数据库”；切换/断开连接时清空选择。工具栏右侧状态栏仅展示查询/操作反馈（初始、连接成功与断开后为空）。
+- MySQL 交互：`Ctrl/Cmd+Enter` 执行选中内容或全部 SQL；`Tab` 插入缩进；查询中显示取消按钮；展开数据库时同时加载表/视图与存储过程/函数，非空时以可折叠分组显示“表 (N)”“存储过程 (N)”“函数 (N)”（默认折叠，均无对象时显示“没有对象”）；展开“表”分组后点击表名自动插入 `SELECT * FROM \`db\`.\`table\` LIMIT 100`（不自动展开字段），点击表行右侧“字段”按钮才展开/折叠并按需加载字段；展开“存储过程/函数”分组后点击名称自动插入并执行 `SHOW CREATE PROCEDURE/FUNCTION \`db\`.\`name\``，在结果/消息区查看定义。
+- Redis 交互：左侧显示 `db0`… 节点，展开后请求 `/api/sessions/{sid}/redis/keys`（每页 100 个）并渲染 Key 行（Key 名、类型标签、TTL 秒数/无过期）；“匹配模式”输入框回车或点击“刷新”重新加载；`done=false` 时提供“加载更多”追加下一页。点击 Key 自动生成并执行预览命令（字符串 `GET`、Hash `HGETALL`、列表 `LRANGE key 0 99`、集合 `SMEMBERS`、有序集合 `ZRANGE key 0 99 WITHSCORES`、Stream `XRANGE key - +`；特殊字符使用双引号转义），并选中对应 DB；上一条命令仍在执行时只插入命令到编辑器并提示稍候。工具栏“数据库”标签在 Redis 下显示为“DB”。
 - 提示（`web/suggest.js`）：通过 `getKind` 感知当前后端；MySQL 下沿用 SQL 关键字/数据库/表/字段补全；Redis 下仅在命令首词处提示常用命令名（GET/SET/HGETALL/SCAN/INFO 等）。字符串、注释内不触发；`↑/↓` 选择、`Enter`/`Tab` 采纳、`Esc` 关闭、`Ctrl+Space` 手动触发；弹窗位置由镜像元素计算光标坐标，交互全部用 `textContent` 构建 DOM。
 - 元数据缓存：MySQL 对象树与 SQL 提示共用 `getTables` / `getColumns` 缓存与去重请求，刷新数据库列表或断开连接时清空；Redis Key 列表不做跨刷新缓存。
-- 结果表格使用 `textContent` 渲染，防止数据被当作 HTML 注入；`NULL` 有独立样式；长文本通过 `title` 显示全文；展示截断、耗时与影响行数；MySQL 与 Redis 共用结果/消息/历史与 CSV 导出（下载带 UTF-8 BOM、复制不带 BOM）。
-- 连接配置（`web/connections.js` + 服务端 `internal/connstore`）：全部由服务端加密缓存管理；前端通过 `/api/connections` 列出、保存、删除，选择配置时调用 `/api/connections/{id}/password` 按需取回密码并回填；成功连接后自动保存当前配置（含 `kind`）；点击“连接/切换连接”切换到另一个 MySQL/Redis 服务器并先关闭旧会话；“新建连接”重置表单。浏览器 `localStorage` 不保存连接或密码。
+- 结果表格使用 `textContent` 渲染，防止数据被当作 HTML 注入；`NULL` 有独立样式；长文本在单元格内自动换行完整显示（不再用省略号截断，保留 `title`）；JSON 对象/数组字符串（如 Redis string/hash value、MySQL JSON 列）自动按 2 空格缩进格式化并做语法高亮（key / string / number / boolean / null 分色，全部用 `textContent` 构建 DOM；超过 200000 字符时不美化）；展示截断、耗时与影响行数；MySQL 与 Redis 共用结果/消息/历史与 CSV 导出（下载带 UTF-8 BOM、复制不带 BOM）。
+- 连接配置（`web/connections.js` + 服务端 `internal/connstore`）：全部由服务端加密缓存管理；前端通过 `/api/connections` 列出、保存、删除，选择配置时调用 `/api/connections/{id}/password` 按需取回密码并回填；成功连接后自动保存当前配置（含 `kind`）；点击“连接/切换连接”切换到另一个 MySQL/Redis 服务器并先关闭旧会话；选择“（新连接）”重置表单。浏览器 `localStorage` 不保存连接或密码。
 - 密码默认不保存；勾选“保存密码”后由服务端加密保存，密码框右侧“显示/隐藏”按钮切换输入框类型；历史包含成功与失败记录（最多 50 条）。
 - 连接请求带有 15 秒的浏览器端超时（`AbortController`），即使服务端或网络异常，按钮也会从“连接中…”恢复并显示超时提示；服务端 `/api/connect` 自身另有 10 秒连接超时。
 

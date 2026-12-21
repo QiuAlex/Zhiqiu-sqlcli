@@ -21,81 +21,26 @@
 
     <div id="layout" class="layout">
       <aside class="sidebar">
-        <section class="panel">
+        <section class="panel connection-panel">
           <div class="panel-header">
-            <h2>连接</h2>
+            <button id="new-conn-btn" class="btn btn-primary btn-small" type="button" title="打开连接配置">连接</button>
             <button id="disconnect-btn" class="btn btn-ghost btn-small" type="button" disabled>断开</button>
           </div>
-          <form id="connect-form" class="connect-form" novalidate autocomplete="off">
-            <label class="field">
-              <span>保存的连接</span>
-              <div class="saved-conn-row">
-                <select id="saved-conn-select" name="saved_connection">
-                  <option value="">（新建连接）</option>
-                </select>
-                <button id="delete-conn-btn" class="btn btn-ghost btn-small" type="button" disabled title="删除选中的保存连接">删除</button>
-              </div>
-            </label>
-            <label class="field">
-              <span>连接类型</span>
-              <select id="conn-kind" name="kind">
-                <option value="mysql">MySQL</option>
-                <option value="redis">Redis</option>
-              </select>
-            </label>
-            <div class="field-row">
-              <label class="field field-grow">
-                <span>主机</span>
-                <input id="conn-host" name="host" type="text" value="127.0.0.1" placeholder="127.0.0.1" spellcheck="false">
-              </label>
-              <label class="field field-port">
-                <span>端口</span>
-                <input id="conn-port" name="port" type="number" min="1" max="65535" value="3306">
-              </label>
-            </div>
-            <label class="field">
-              <span id="conn-user-label">用户名</span>
-              <input id="conn-user" name="user" type="text" value="root" placeholder="root" autocomplete="username" spellcheck="false">
-            </label>
-            <div class="field">
-              <label for="conn-password">密码</label>
-              <div class="password-input">
-                <input id="conn-password" name="password" type="password" placeholder="MySQL 密码" autocomplete="current-password">
-                <button id="toggle-password-btn" class="password-toggle" type="button" aria-label="显示密码" aria-pressed="false">显示</button>
-              </div>
-            </div>
-            <label class="checkbox-field">
-              <input id="conn-remember-password" name="remember_password" type="checkbox">
-              <span>记住密码</span>
-            </label>
-            <label class="field">
-              <span id="conn-database-label">数据库（可选）</span>
-              <input id="conn-database" name="database" type="text" placeholder="留空则不指定默认库" spellcheck="false">
-            </label>
-            <label class="field">
-              <span>TLS 模式</span>
-              <select id="conn-tls" name="tls">
-                <option value="preferred" id="conn-tls-preferred">preferred（默认，能加密则加密）</option>
-                <option value="false">false（不加密）</option>
-                <option value="true">true（验证服务器证书）</option>
-                <option value="skip-verify">skip-verify（跳过证书校验）</option>
-              </select>
-            </label>
-            <button id="connect-btn" class="btn btn-primary" type="submit">连接</button>
-            <p id="connect-error" class="form-error" role="alert" hidden></p>
-          </form>
         </section>
 
         <section class="panel object-panel">
           <div class="panel-header">
             <h2>对象</h2>
-            <button id="refresh-dbs-btn" class="btn btn-ghost btn-small" type="button" disabled title="刷新数据库列表">刷新</button>
+            <div class="panel-actions">
+              <button id="select-dbs-btn" class="btn btn-ghost btn-small" type="button" disabled title="选择显示的 schema">schema</button>
+              <button id="refresh-dbs-btn" class="btn btn-ghost btn-small" type="button" disabled title="刷新数据库列表">刷新</button>
+            </div>
           </div>
           <div id="key-filter-row" class="key-filter-row" hidden>
-            <input id="key-filter" type="text" placeholder="匹配模式，如 user:*（回车刷新）" spellcheck="false" aria-label="Key 匹配模式">
+            <input id="key-filter" type="text" placeholder="匹配模式，回车刷新" spellcheck="false" aria-label="Key 匹配模式">
           </div>
           <div id="db-tree" class="db-tree">
-            <p class="empty-hint">连接后显示数据库</p>
+            <p class="empty-hint">未连接</p>
           </div>
         </section>
       </aside>
@@ -113,10 +58,10 @@
               <button id="run-btn" class="btn btn-primary" type="button" disabled title="Ctrl/Cmd + Enter">执行</button>
               <button id="cancel-btn" class="btn btn-danger" type="button" hidden>取消</button>
             </div>
-            <div id="status-text" class="status">未连接</div>
+            <div id="status-text" class="status"></div>
           </div>
           <div class="editor-wrap">
-            <textarea id="sql-editor" class="sql-editor" spellcheck="false" placeholder="在此输入 SQL，Ctrl/Cmd + Enter 执行；输入时自动提示，Ctrl+Space 手动触发；选中文本时只执行选中部分" aria-label="SQL 编辑器" disabled></textarea>
+            <textarea id="sql-editor" class="sql-editor" spellcheck="false" placeholder="输入 SQL，Ctrl/Cmd + Enter 执行" aria-label="SQL 编辑器" disabled></textarea>
             <div id="sql-mirror" class="sql-mirror" aria-hidden="true"></div>
             <div id="sql-suggest" class="sql-suggest" role="listbox" aria-label="SQL 提示" hidden></div>
           </div>
@@ -138,7 +83,7 @@
           </div>
           <div class="result-body">
             <div id="pane-result" class="pane" role="tabpanel">
-              <p class="empty-hint">执行查询后在此显示结果</p>
+              <p class="empty-hint">暂无结果</p>
             </div>
             <div id="pane-message" class="pane" role="tabpanel" hidden>
               <div id="message-content" class="message-content">
@@ -156,6 +101,81 @@
           </div>
         </section>
       </main>
+    </div>
+  </div>
+  <div id="connect-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="connect-modal-title">
+      <div class="modal-header">
+        <h2 id="connect-modal-title">连接配置</h2>
+        <button id="close-connect-modal-btn" class="btn btn-ghost btn-small" type="button">关闭</button>
+      </div>
+      <form id="connect-form" class="connect-form" novalidate autocomplete="off">
+        <label class="field">
+          <span>保存的连接</span>
+          <div class="saved-conn-row">
+            <select id="saved-conn-select" name="saved_connection">
+              <option value="">（新连接）</option>
+            </select>
+            <button id="delete-conn-btn" class="btn btn-ghost btn-small" type="button" disabled title="删除选中的保存连接">删除</button>
+          </div>
+        </label>
+        <label class="field">
+          <span>连接类型</span>
+          <select id="conn-kind" name="kind">
+            <option value="mysql">MySQL</option>
+            <option value="redis">Redis</option>
+          </select>
+        </label>
+        <div class="field-row">
+          <label class="field field-grow">
+            <span>主机</span>
+            <input id="conn-host" name="host" type="text" value="127.0.0.1" placeholder="127.0.0.1" spellcheck="false">
+          </label>
+          <label class="field field-port">
+            <span>端口</span>
+            <input id="conn-port" name="port" type="number" min="1" max="65535" value="3306">
+          </label>
+        </div>
+        <label class="field">
+          <span id="conn-user-label">用户名</span>
+          <input id="conn-user" name="user" type="text" value="root" placeholder="root" autocomplete="username" spellcheck="false">
+        </label>
+        <div class="field">
+          <label for="conn-password">密码</label>
+          <div class="password-input">
+            <input id="conn-password" name="password" type="password" placeholder="密码" autocomplete="current-password">
+            <button id="toggle-password-btn" class="password-toggle" type="button" aria-label="显示密码" aria-pressed="false">显示</button>
+          </div>
+        </div>
+        <label class="checkbox-field">
+          <input id="conn-remember-password" name="remember_password" type="checkbox">
+          <span>记住密码</span>
+        </label>
+        <label class="field">
+          <span id="conn-database-label">数据库</span>
+          <input id="conn-database" name="database" type="text" placeholder="可选" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>TLS 模式</span>
+          <select id="conn-tls" name="tls">
+            <option value="preferred" id="conn-tls-preferred">preferred（默认）</option>
+            <option value="false">false</option>
+            <option value="true">true（校验证书）</option>
+            <option value="skip-verify">skip-verify（跳过校验）</option>
+          </select>
+        </label>
+        <button id="connect-btn" class="btn btn-primary" type="submit">连接</button>
+        <p id="connect-error" class="form-error" role="alert" hidden></p>
+      </form>
+    </div>
+  </div>
+  <div id="db-select-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="db-select-modal-title">
+      <div class="modal-header">
+        <h2 id="db-select-modal-title">选择数据库</h2>
+        <button id="close-db-modal-btn" class="btn btn-ghost btn-small" type="button">关闭</button>
+      </div>
+      <div id="db-select-list" class="db-select-list"></div>
     </div>
   </div>
   <script src="/app.js" type="module"></script>

@@ -210,6 +210,15 @@ func (m *Manager) Columns(ctx context.Context, id, db, table string) ([]ColumnIn
 	return s.Columns(ctx, db, table)
 }
 
+// Routines lists stored procedures and functions in a schema.
+func (m *Manager) Routines(ctx context.Context, id, db string) ([]RoutineInfo, error) {
+	s, ok := m.get(id)
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+	return s.Routines(ctx, db)
+}
+
 // Query executes one SQL statement in the session.
 func (m *Manager) Query(ctx context.Context, id string, req QueryRequest, readOnly bool) (QueryResult, error) {
 	s, ok := m.get(id)
